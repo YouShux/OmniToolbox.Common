@@ -228,6 +228,7 @@ public static class OmniCommandCatalog
         new("autoduty", "自动副本", "", "打开自动副本窗口", "AutoDuty", OmniCommandArguments.None),
         new("speed", "自动调整移动速度", "<移速倍率>", "临时调整移速，输入移速 ≤0 或切换区域时清除。", null, OmniCommandArguments.Required),
         new("deepdungeon", "深宫无敌模式", "<高度偏移>", "临时调整高度偏移，输入高度偏移 ≥0 或切换区域时清除。", null, OmniCommandArguments.Required),
+        new("antiknockback", "临时防击退", "", "临时开启或关闭防击退，重复输入或切换区域时清除。", null, OmniCommandArguments.Optional),
         new("autodeepdungeon", "自动深层迷宫", "[potd|hoh|eo|pt]", "打开自动深层迷宫窗口，或开始指定迷宫", "AutoDeepDungeon", OmniCommandArguments.Optional),
         new("leaveduty", "即刻退本", "", "离开当前副本", "InstantLeaveDuty", OmniCommandArguments.None),
         new("invulnerable", "无敌模式", "", "切换进入或退出无敌模式", "InvulnerableMode", OmniCommandArguments.None),

@@ -10,6 +10,7 @@ public static class PluginDependencies
     internal const string AE_ASSIST_PLUGIN = "AEAssistV3";
     internal const string PROME_ROTATION_PLUGIN = "PromeRotation";
     internal const string RSR_PLUGIN = "RotationSolver";
+    internal const string LAZY_LOOT_PLUGIN = "LazyLoot";
     internal const string ROTATION_CONFLICT_KEY = "Requirements.Rotation.Conflict";
 
     internal static bool IsLoaded(string internalName) =>

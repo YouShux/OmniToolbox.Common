@@ -27,6 +27,43 @@ public sealed class CloudInvulnerableState
     }
 }
 
+/// <summary>由自动化临时豁免“原地复活”的组队与附近玩家限制；仅在 Framework 线程读写。</summary>
+public sealed class CloudReviveGuardBypass
+{
+    private readonly List<Func<bool>> holders = [];
+
+    public bool IsActive
+    {
+        get
+        {
+            foreach (var holder in holders)
+                if (holder())
+                    return true;
+            return false;
+        }
+    }
+
+    public IDisposable Acquire(Func<bool> active)
+    {
+        ArgumentNullException.ThrowIfNull(active);
+        holders.Add(active);
+        return new Lease(this, active);
+    }
+
+    private sealed class Lease(CloudReviveGuardBypass owner, Func<bool> active) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            disposed = true;
+            owner.holders.Remove(active);
+        }
+    }
+}
+
 public sealed class CloudFreeCompanyActionService : IFreeCompanyActionService
 {
     private IFreeCompanyActionService? current;

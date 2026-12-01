@@ -34,6 +34,8 @@ public sealed record CloudModuleContext
 {
     public CloudInvulnerableState Invulnerability { get; } = new();
 
+    public CloudReviveGuardBypass ReviveGuardBypass { get; } = new();
+
     public CloudFreeCompanyActionService FreeCompanyAction { get; } = new();
 }
 

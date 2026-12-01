@@ -35,12 +35,32 @@ public static class FramedGameIcon
     ) =>
         DrawAtCursor(item.Icon, size, !ItemCategoryMap.IsCurrency(item), item.RowId, stain0, stain1, itemHQ);
 
+    public static void DrawAction(LuminaAction action) =>
+        DrawAction(action, new Vector2(OmniTheme.ActionIconSize()));
+
     public static void DrawAction
     (
         LuminaAction action,
         Vector2      size
-    ) =>
-        DrawAtCursor(action.Icon, size, !action.IsPvP);
+    )
+    {
+        var drawFrame = !action.IsPvP;
+        var position = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(size);
+        if (!drawFrame)
+        {
+            Draw(action.Icon, position, size, drawFrame: false);
+            return;
+        }
+
+        // 边框纹理为 88x91，实心框体位于 y=[1,84]（中心 42.5/91），底部自带 6px 投影；
+        // 保持布局占位为正方形，按视觉框体高度与中心补偿绘制位置，使其与同行勾选框/滑条水平居中对齐。
+        var drawSize = new Vector2(size.X, size.Y * (91f / 86f));
+        var drawPosition = new Vector2(
+            position.X,
+            position.Y + size.Y * 0.5f - drawSize.Y * (42.5f / 91f));
+        Draw(action.Icon, drawPosition, drawSize, drawFrame: true);
+    }
 
     public static void Draw
     (

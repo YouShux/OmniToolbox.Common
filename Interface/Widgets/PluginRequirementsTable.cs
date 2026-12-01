@@ -176,6 +176,8 @@ internal static class PluginRequirementsTable
 
     internal static readonly Entry Vnavmesh = new("Requirements.Plugin.Vnavmesh", "Requirements.Reason.Vnavmesh", null,
         "https://github.com/AtmoOmen/ffxiv_navmesh-cn", [vnavmeshIPC.INTERNAL_NAME], MatchInternalNameOnly: true);
+    internal static readonly Entry LazyLoot = new("Requirements.Plugin.LazyLoot", "Requirements.Reason.LazyLoot",
+        null, null, [PluginDependencies.LAZY_LOOT_PLUGIN], MatchInternalNameOnly: true);
     private static readonly Entry BossModReborn = new("Requirements.Plugin.BossMod", "Requirements.Reason.BossMod", null,
         "https://github.com/44451516-ff14/BossmodRebornCN", [BossModIPC.REBORN_INTERNAL_NAME], MatchInternalNameOnly: true);
     private static readonly Entry RotationSolverReborn = new("Requirements.Plugin.RotationSolverReborn",
