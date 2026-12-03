@@ -882,7 +882,9 @@ public sealed class IconBrowser : IEscapeClosableWindow
             ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchProp, stretchColumn: 1);
         if (table)
         {
-            ImGui.TableHeadersRow();
+            OmniControls.BeginTableHeaderRow();
+            for (var column = 0; column < (detailLayout ? 1 : labels.Length); column++)
+                OmniControls.TableHeader(labels[column]);
 
             var filter = seIconFilter.Trim();
             if (appliedSeIconFilter != filter)
@@ -920,7 +922,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
                 if (detailLayout)
                     ImGui.TextDisabled(labels[0]);
                 var previewSize = MathF.Min(iconSize, MathF.Max(1f, ImGui.GetContentRegionAvail().X));
-                if (ImGui.Button(entry.ButtonID, new Vector2(previewSize)))
+                if (OmniControls.SmallButton(entry.ButtonID, false, new Vector2(previewSize)))
                 {
                     ApplySeIcon(entry);
                 }

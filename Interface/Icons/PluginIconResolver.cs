@@ -9,8 +9,8 @@ using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Internal.Types.Manifest;
-using Microsoft.VisualBasic.FileIO;
 using OmenTools;
+using OmenTools.Dalamud;
 using OmenTools.OmenService;
 using TreeTools.Lifecycle;
 
@@ -27,16 +27,12 @@ internal static class PluginIconResolver
     private static readonly FieldInfo?                                   LocalPluginField    = typeof(IExposedPlugin).Assembly
         .GetType("Dalamud.Plugin.ExposedPlugin")?
         .GetField("<plugin>P", INSTANCE_MEMBER_FLAGS);
+    private static readonly PropertyInfo?                                PluginFileProperty = LocalPluginField?.FieldType
+        .GetProperty("DllFile", INSTANCE_MEMBER_FLAGS);
     private static readonly MethodInfo?                                  TryGetIconMethod    = ImageCache?.GetType()
         .GetMethod("TryGetIcon", INSTANCE_MEMBER_FLAGS);
-    private static readonly PropertyInfo?                                DefaultIconProperty = ImageCache?.GetType()
-        .GetProperty("DefaultIcon", INSTANCE_MEMBER_FLAGS);
-    private static readonly Dictionary<string, ISharedImmediateTexture?> LocalTextures       =
-        new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, string?>                  LocalIconPaths      =
-        new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, CachedIcon>               CachedIcons         = new(StringComparer.Ordinal);
-    private static readonly Dictionary<(string InternalName, Version Version), FastIconEntry> FastIcons = [];
+    private static readonly Dictionary<(Guid ID, string Name, Version Version), ISharedImmediateTexture?> LocalTextures = [];
+    private static readonly Dictionary<(string Name, string Source), CachedIcon> CachedIcons = [];
     private static readonly Dictionary<(string Source, string InternalName), string> RemoteIconURLs = [];
     private static readonly string                                       CacheDirectory      = Path.Combine(
         DalamudServices.PluginInterface.GetPluginConfigDirectory(), "TreeHouse", "MultiToolbar", "Cache", "PluginIcons");
@@ -46,27 +42,19 @@ internal static class PluginIconResolver
 
     static PluginIconResolver()
     {
-        CacheLifetime.Add(FastIcons.Clear);
         CacheLifetime.Add(CachedIcons.Clear);
         CacheLifetime.Add(LocalTextures.Clear);
-        CacheLifetime.Add(LocalIconPaths.Clear);
         CacheLifetime.Add(RemoteIconURLs.Clear);
         if (AvailablePluginsProperty is not null &&
             PluginManager?.GetType().GetEvent("OnAvailablePluginsChanged", INSTANCE_MEMBER_FLAGS) is { } changedEvent)
         {
             Action handler = () => Interlocked.Exchange(ref RemoteIconsDirty, 1);
-            try
-            {
-                changedEvent.AddEventHandler(PluginManager, handler);
-                CacheLifetime.OnStopping(() => changedEvent.RemoveEventHandler(PluginManager, handler));
-            }
-            catch (Exception)
-            {
-            }
+            changedEvent.AddEventHandler(PluginManager, handler);
+            CacheLifetime.OnStopping(() => changedEvent.RemoveEventHandler(PluginManager, handler));
         }
     }
 
-    internal static bool IsUsableTexture([NotNullWhen(true)] IDalamudTextureWrap? texture) =>
+    private static bool IsUsableTexture([NotNullWhen(true)] IDalamudTextureWrap? texture) =>
         texture is not null &&
         texture.Handle != nint.Zero &&
         Math.Max(texture.Width, texture.Height) > 4;
@@ -74,144 +62,104 @@ internal static class PluginIconResolver
     internal static IDalamudTextureWrap? GetIcon
     (
         IExposedPlugin? plugin,
-        float           displaySize
+        string?         internalName = null,
+        string?         officialURL = null
     )
     {
         if (CacheLifetime.IsStopping)
             return null;
 
-        if (plugin is null)
+        if (plugin is not null)
         {
-            return GetDefaultIcon();
-        }
-
-        var fastKey = (plugin.InternalName, plugin.Version);
-        if (FastIcons.TryGetValue(fastKey, out var fastEntry))
-        {
-            if (fastEntry.LocalTexture is { } fastLocal)
+            internalName = plugin.InternalName;
+            var localKey = (plugin.Manifest.WorkingPluginId, internalName, plugin.Version);
+            if (!LocalTextures.TryGetValue(localKey, out var localTexture))
             {
-                if (fastLocal.TryGetWrap(out var localWrap, out _) && IsUsableTexture(localWrap))
-                    return localWrap;
+                var path = FindLocalIconPath(plugin);
+                localTexture = path is null ? null : DalamudServices.TextureProvider.GetFromFile(path);
+                LocalTextures.Add(localKey, localTexture);
             }
-            else if (Volatile.Read(ref RemoteIconsDirty) == 0)
+            if (localTexture is not null)
             {
-                if (fastEntry.Cached is { SaveTask: null, Texture: { } fastDisk } &&
-                    fastDisk.TryGetWrap(out var diskWrap, out _) && IsUsableTexture(diskWrap))
-                {
-                    return diskWrap;
-                }
-                if (fastEntry.RetryAfter > 0 && Environment.TickCount64 < fastEntry.RetryAfter)
-                {
-                    return IsUsableTexture(fastEntry.DirectWrap) ? fastEntry.DirectWrap : null;
-                }
+                if (localTexture.TryGetWrap(out var wrap, out var error) && IsUsableTexture(wrap))
+                    return wrap;
+                if (error is null && wrap is null)
+                    return null;
+                LocalTextures[localKey] = null;
             }
         }
 
-        if (GetLocalIconPath(plugin) is { } iconPath)
+        var url = officialURL;
+        if (url is null && plugin is not null)
+            url = GetIconURL(plugin);
+        var source = url;
+        if (source is null && plugin is not null)
+            source = $"{plugin.Manifest.WorkingPluginId}\0{plugin.Manifest.InstalledFromUrl}\0{plugin.Manifest.Dip17Channel}\0{plugin.Version}";
+        if (internalName is null || source is null)
+            return null;
+        var key = (internalName, source);
+        if (!CachedIcons.TryGetValue(key, out var cached))
         {
-            try
-            {
-                if (!LocalTextures.TryGetValue(iconPath, out var texture))
-                {
-                    texture                 = DalamudServices.TextureProvider.GetFromFile(iconPath);
-                    LocalTextures[iconPath] = texture;
-                }
-
-                if (texture is not null &&
-                    texture.TryGetWrap(out var localIcon, out _) &&
-                    IsUsableTexture(localIcon))
-                {
-                    FastIcons[fastKey] = new(texture, null);
-                    return localIcon;
-                }
-            }
-            catch
-            {
-                LocalTextures[iconPath] = null;
-            }
+            var previousVersion = plugin is not null && url is not null &&
+                                  string.Equals(url, GetIconURL(plugin), StringComparison.Ordinal)
+                ? plugin.Version
+                : null;
+            var path = CachedIcon.ResolvePath(CacheDirectory, internalName, source, previousVersion);
+            cached = new(path);
+            CachedIcons.Add(key, cached);
+            if (File.Exists(path))
+                cached.Texture = DalamudServices.TextureProvider.GetFromFile(path);
         }
 
-        var iconURL = GetIconURL(plugin);
-        var cacheKey = $"{plugin.InternalName}\0{plugin.Version}\0{iconURL}";
-        if (!CachedIcons.TryGetValue(cacheKey, out var cachedIcon))
+        if (cached.SaveTask is { IsCompleted: true } saveTask)
         {
-            var prefix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(plugin.InternalName))) + "-";
-            var fileName = prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cacheKey))) + ".png";
-            cachedIcon = new(Path.Combine(CacheDirectory, fileName), prefix);
-            CachedIcons.Add(cacheKey, cachedIcon);
-        }
-
-        if (cachedIcon.SaveTask is { IsCompleted: true } saveTask)
-        {
-            cachedIcon.SaveTask = null;
+            cached.SaveTask = null;
             if (saveTask.IsCompletedSuccessfully && saveTask.Result)
             {
-                DalamudServices.TextureSubstitution.InvalidatePaths([cachedIcon.Path]);
-                cachedIcon.Texture     = null;
-                cachedIcon.FileChecked = false;
+                DalamudServices.TextureSubstitution.InvalidatePaths([cached.Path]);
+                cached.Texture = DalamudServices.TextureProvider.GetFromFile(cached.Path);
             }
         }
-        try
+        if (cached.Texture is { } texture)
         {
-            if (!cachedIcon.FileChecked)
-            {
-                cachedIcon.FileChecked = true;
-                if (File.Exists(cachedIcon.Path))
-                    cachedIcon.Texture = DalamudServices.TextureProvider.GetFromFile(cachedIcon.Path);
-            }
-            if (cachedIcon.Texture is { } cachedTexture &&
-                cachedTexture.TryGetWrap(out var diskIcon, out _) && IsUsableTexture(diskIcon))
-            {
-                if (!cachedIcon.OldCacheRecycleQueued)
-                {
-                    QueueOldCacheRecycling(cachedIcon.Prefix);
-                    cachedIcon.OldCacheRecycleQueued = true;
-                }
-                FastIcons[fastKey] = new(null, cachedIcon);
-                return diskIcon;
-            }
-        }
-        catch
-        {
-            cachedIcon.Texture = null;
+            if (texture.TryGetWrap(out var wrap, out var error) && IsUsableTexture(wrap))
+                return wrap;
+            if (error is null && wrap is null)
+                return null;
+            cached.Texture = null;
         }
 
-        IDalamudTextureWrap? resolvedIcon = null;
-        if (string.IsNullOrWhiteSpace(plugin.Manifest.IconUrl) && iconURL is not null)
-        {
-            ImageHelper.Instance().TryGetImage(iconURL, out resolvedIcon);
-        }
-        else if (GetLocalPlugin(plugin) is { } localPlugin && TryGetIconMethod is not null)
+        IDalamudTextureWrap? resolved = null;
+        if (url is not null)
+            ImageHelper.Instance().TryGetImage(url, out resolved);
+        else if (plugin is not null && Environment.TickCount64 >= cached.NextHostLookup &&
+                 LocalPluginField?.GetValue(plugin) is { } localPlugin && TryGetIconMethod is not null)
         {
             try
             {
                 object?[] arguments = [localPlugin, plugin.Manifest, plugin.IsThirdParty, null, null];
-                if (TryGetIconMethod.Invoke(ImageCache, arguments) is true &&
-                    arguments[3] is IDalamudTextureWrap texture &&
-                    IsUsableTexture(texture))
-                {
-                    resolvedIcon = texture;
-                }
+                if (TryGetIconMethod.Invoke(ImageCache, arguments) is true)
+                    resolved = arguments[3] as IDalamudTextureWrap;
             }
-            catch
+            catch (TargetInvocationException ex)
             {
+                cached.NextHostLookup = Environment.TickCount64 + 60_000;
+                DLog.Debug($"Failed to read the Dalamud icon for {plugin.InternalName}", ex);
+                return null;
             }
+            if (!IsUsableTexture(resolved))
+                cached.NextHostLookup = Environment.TickCount64 + 1_000;
         }
 
-        if (!IsUsableTexture(resolvedIcon))
-        {
-            FastIcons[fastKey] = new(null, null, null, Environment.TickCount64 + 10_000);
+        if (!IsUsableTexture(resolved))
             return null;
-        }
-
-        if (cachedIcon.SaveTask is null && Environment.TickCount64 >= cachedIcon.RetryAfter)
+        if (cached.SaveTask is null && Environment.TickCount64 >= cached.RetryAfter)
         {
-            cachedIcon.RetryAfter = Environment.TickCount64 + 60_000;
-            cachedIcon.SaveTask   = SaveIconAsync(resolvedIcon, cachedIcon.Path, CacheLifetime.CancellationToken);
-            CacheLifetime.Track(cachedIcon.SaveTask);
+            cached.RetryAfter = Environment.TickCount64 + 60_000;
+            cached.SaveTask = SaveIconAsync(resolved, cached.Path, CacheLifetime.CancellationToken);
+            CacheLifetime.Track(cached.SaveTask);
         }
-        FastIcons[fastKey] = new(null, null, resolvedIcon, Environment.TickCount64 + 2_000);
-        return resolvedIcon;
+        return resolved;
     }
 
     internal static ValueTask DisposeAsync() => CacheLifetime.DisposeAsync();
@@ -225,7 +173,6 @@ internal static class PluginIconResolver
 
         if (Interlocked.Exchange(ref RemoteIconsDirty, 0) != 0)
         {
-            FastIcons.Clear();
             RemoteIconURLs.Clear();
             try
             {
@@ -249,8 +196,9 @@ internal static class PluginIconResolver
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
             {
+                DLog.Debug("Failed to read available plugin icons", ex);
             }
         }
 
@@ -282,181 +230,63 @@ internal static class PluginIconResolver
         {
             return false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            DLog.Debug("Failed to persist a plugin icon", ex);
             return false;
         }
     }
 
-    private static void QueueOldCacheRecycling(string prefix)
-    {
-        var queuedAt = DateTime.UtcNow;
-        var retainedPaths = CachedIcons.Values
-            .Where(icon => icon.Prefix == prefix)
-            .Select(icon => icon.Path)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        CacheLifetime.RunBackground(cancellationToken =>
-        {
-            if (cancellationToken.IsCancellationRequested)
-                return Task.CompletedTask;
-
-            try
-            {
-                foreach (var path in Directory.EnumerateFiles(CacheDirectory, prefix + "*.png"))
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                        return Task.CompletedTask;
-
-                    if (retainedPaths.Contains(path))
-                        continue;
-                    var name = Path.GetFileNameWithoutExtension(path);
-                    var hash = name[prefix.Length..];
-                    if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigit) || File.GetLastWriteTimeUtc(path) >= queuedAt)
-                        continue;
-                    FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            return Task.CompletedTask;
-        });
-    }
-
-    private static IDalamudTextureWrap? GetDefaultIcon() => DefaultIconProperty?.GetValue(ImageCache) is IDalamudTextureWrap texture &&
-               IsUsableTexture(texture)
-            ? texture
-            : null;
-
-    private static object? GetLocalPlugin(IExposedPlugin plugin)
-    {
-        try
-        {
-            if (LocalPluginField?.GetValue(plugin) is { } localPlugin)
-            {
-                return localPlugin;
-            }
-        }
-        catch
-        {
-        }
-
-        foreach (var field in plugin.GetType().GetFields(INSTANCE_MEMBER_FLAGS))
-        {
-            var typeName = field.FieldType.FullName ?? field.FieldType.Name;
-            if (!typeName.Contains("LocalPlugin", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                if (field.GetValue(plugin) is { } value)
-                {
-                    return value;
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        return null;
-    }
-
-    private static string? GetLocalIconPath(IExposedPlugin plugin)
-    {
-        var cacheKey = $"{plugin.InternalName}\0{plugin.Version}";
-        if (LocalIconPaths.TryGetValue(cacheKey, out var cached))
-        {
-            return cached;
-        }
-
-        return LocalIconPaths[cacheKey] = FindLocalIconPath(plugin);
-    }
-
     private static string? FindLocalIconPath(IExposedPlugin plugin)
     {
-        var directories = new List<string>();
-        if (GetLocalPlugin(plugin) is { } localPlugin &&
-            localPlugin.GetType().GetProperty("DllFile", INSTANCE_MEMBER_FLAGS)?.GetValue(localPlugin) is FileInfo { DirectoryName: { } pluginDirectory })
+        var localPlugin = LocalPluginField?.GetValue(plugin);
+        var directory = localPlugin is null ? null : (PluginFileProperty?.GetValue(localPlugin) as FileInfo)?.DirectoryName;
+        if (directory is null)
+            return null;
+        foreach (var name in new[] { "icon.png", "icon.jpg", "icon.jpeg", "icon.webp", "icon.bmp" })
         {
-            directories.Add(pluginDirectory);
+            var path = Path.Combine(directory, "images", name);
+            if (File.Exists(path))
+                return path;
+            path = Path.Combine(directory, name);
+            if (File.Exists(path))
+                return path;
         }
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        foreach (var launcher in new[] { "XIVLauncherCN", "XIVLauncher" })
-        {
-            var pluginRoot = Path.Combine(appData, launcher, "installedPlugins", plugin.InternalName);
-            if (!Directory.Exists(pluginRoot))
-            {
-                continue;
-            }
-
-            var versionDirectory = Path.Combine(pluginRoot, plugin.Version.ToString());
-            if (Directory.Exists(versionDirectory))
-            {
-                directories.Add(versionDirectory);
-            }
-
-            try
-            {
-                directories.AddRange(Directory.EnumerateDirectories(pluginRoot)
-                    .OrderByDescending(Directory.GetLastWriteTimeUtc));
-            }
-            catch
-            {
-            }
-        }
-
-        foreach (var directory in directories.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            foreach (var relativePath in new[]
-                     {
-                         Path.Combine("images", "icon.png"),
-                         Path.Combine("images", "icon.jpg"),
-                         Path.Combine("images", "icon.jpeg"),
-                         Path.Combine("images", "icon.webp"),
-                         Path.Combine("images", "icon.bmp"),
-                         "icon.png",
-                         "icon.jpg",
-                         "icon.jpeg",
-                         "icon.webp",
-                         "icon.bmp"
-                     })
-            {
-                var path = Path.Combine(directory, relativePath);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-        }
-
         return null;
     }
 
-    private readonly record struct FastIconEntry(
-        ISharedImmediateTexture? LocalTexture,
-        CachedIcon?              Cached,
-        IDalamudTextureWrap?     DirectWrap = null,
-        long                     RetryAfter = 0);
-
-    private sealed class CachedIcon
-    (
-        string path,
-        string prefix
-    )
+    private sealed class CachedIcon(string path)
     {
         public string Path { get; } = path;
-        public string Prefix { get; } = prefix;
-        public bool                     FileChecked;
-        public bool                     OldCacheRecycleQueued;
         public ISharedImmediateTexture? Texture;
         public Task<bool>?              SaveTask;
         public long                     RetryAfter;
+        public long                     NextHostLookup;
+
+        public static string ResolvePath(string directory, string name, string source, Version? previousVersion)
+        {
+            static string Hash(string value) =>
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+            var prefix = Hash(name) + "-";
+            string CachePath(string key) => System.IO.Path.Combine(directory, prefix + Hash(key) + ".png");
+            var path = CachePath($"{name}\0{source}");
+            if (previousVersion is null || File.Exists(path))
+                return path;
+
+            var previous = CachePath($"{name}\0{previousVersion}\0{source}");
+            if (!File.Exists(previous))
+                return path;
+            try
+            {
+                File.Move(previous, path);
+                return path;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return File.Exists(path) ? path : previous;
+            }
+        }
     }
 
     #region 常量

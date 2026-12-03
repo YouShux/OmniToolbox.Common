@@ -50,13 +50,14 @@ internal static class PluginRequirementsTable
             var entry = entries[index];
             var plugin = FindPlugin(entry, Plugins);
             var originalVnavmesh = entry == Vnavmesh && plugin is not null &&
-                                   PluginDependencies.IsOriginalVnavmeshEnabled(plugin);
+                                   PluginDependencies.IsOriginalVnavmesh(plugin);
+            var originalVnavmeshEnabled = originalVnavmesh && plugin is { IsLoaded: true };
             var bossModBlocked = entry == BossModReborn && originalBossModEnabled;
             var rotationBlocked = rotationConflict && plugin is { IsLoaded: true } &&
                                   PluginDependencies.GetRotationProvider(plugin.InternalName) != null;
             var blocked = bossModBlocked || rotationBlocked;
             var reason = OmniLoc.Get(entry.ReasonKey);
-            if (originalVnavmesh)
+            if (originalVnavmeshEnabled)
                 reason += "\n" + OmniLoc.Get("Requirements.Warning.OriginalVnavmesh");
             if (bossModBlocked)
                 reason += "\n" + OmniLoc.Get("Requirements.Warning.OriginalBossMod");
@@ -64,7 +65,7 @@ internal static class PluginRequirementsTable
                 reason += "\n" + OmniLoc.Get(PluginDependencies.ROTATION_CONFLICT_KEY);
             var status = "Requirements.Status.InstalledDisabled";
             if (blocked) status = "Requirements.Status.Blocked";
-            else if (originalVnavmesh) status = "Requirements.Status.OriginalEnabled";
+            else if (originalVnavmeshEnabled) status = "Requirements.Status.OriginalEnabled";
             else if (plugin is null) status = "Requirements.Status.NotInstalled";
             else if (plugin.IsLoaded) status = "Requirements.Status.Enabled";
             var name = OmniLoc.Get(entry.NameKey);
@@ -73,7 +74,7 @@ internal static class PluginRequirementsTable
                 plugin is null ? string.Empty : string.Format(OmniLoc.Get("Requirements.Version"), plugin.Version),
                 OmniLoc.Get(status), default, reason,
                 Details: entry.DetailsKey is null ? null : OmniLoc.Get(entry.DetailsKey),
-                DrawIcon: size => DrawPluginIcon(plugin, size),
+                DrawIcon: size => DrawPluginIcon(plugin, entry.Identifiers[0], originalVnavmesh ? null : entry.IconURL, size),
                 Open: () =>
                 {
                     var url = entry.URL ?? plugin?.Manifest.RepoUrl;
@@ -81,7 +82,7 @@ internal static class PluginRequirementsTable
                     else DalamudServices.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.AllPlugins, name);
                 },
                 OpenTooltip: OmniLoc.Get(entry.URL is null ? "Requirements.OpenPlugin" : "Requirements.OpenGitHub"));
-            display.Rows[index] = new(row, plugin, blocked, originalVnavmesh);
+            display.Rows[index] = new(row, plugin, blocked, originalVnavmeshEnabled);
         }
         return display;
     }
@@ -130,11 +131,11 @@ internal static class PluginRequirementsTable
     internal static float MeasurePluginInfoWidth(Entry[] entries) =>
         PluginRequirementsView.MeasurePluginInfoWidth(GetRows(entries));
 
-    private static void DrawPluginIcon(IExposedPlugin? plugin, Vector2 size)
+    private static void DrawPluginIcon(IExposedPlugin? plugin, string internalName, string? iconURL, Vector2 size)
     {
         var cursor = ImGui.GetCursorScreenPos();
         var position = new Vector2(MathF.Round(cursor.X), MathF.Round(cursor.Y));
-        if (PluginIconResolver.GetIcon(plugin, size.X) is { } texture)
+        if (PluginIconResolver.GetIcon(plugin, internalName, iconURL) is { } texture)
             ImGui.GetWindowDrawList().AddImage(texture.Handle, position, position + size);
         ImGui.Dummy(size);
     }
@@ -161,7 +162,7 @@ internal static class PluginRequirementsTable
 
     internal readonly record struct Entry(
         string NameKey, string ReasonKey, string? DetailsKey, string? URL, string[] Identifiers,
-        bool MatchInternalNameOnly = false);
+        bool MatchInternalNameOnly = false, string? IconURL = null);
 
     private sealed class DisplayTable
     {
@@ -175,7 +176,8 @@ internal static class PluginRequirementsTable
         PluginRequirementsView.Row View, IExposedPlugin? Plugin, bool Blocked, bool OriginalVnavmesh);
 
     internal static readonly Entry Vnavmesh = new("Requirements.Plugin.Vnavmesh", "Requirements.Reason.Vnavmesh", null,
-        "https://github.com/AtmoOmen/ffxiv_navmesh-cn", [vnavmeshIPC.INTERNAL_NAME], MatchInternalNameOnly: true);
+        "https://github.com/AtmoOmen/ffxiv_navmesh-cn", [vnavmeshIPC.INTERNAL_NAME], MatchInternalNameOnly: true,
+        IconURL: "https://raw.githubusercontent.com/AtmoOmen/ffxiv_navmesh-cn/CN/Resources/icon2.png");
     internal static readonly Entry LazyLoot = new("Requirements.Plugin.LazyLoot", "Requirements.Reason.LazyLoot",
         null, null, [PluginDependencies.LAZY_LOOT_PLUGIN], MatchInternalNameOnly: true);
     private static readonly Entry BossModReborn = new("Requirements.Plugin.BossMod", "Requirements.Reason.BossMod", null,
