@@ -74,8 +74,7 @@ public static class PluginDependencies
         return loaded;
     }
 
-    internal static bool IsOriginalVnavmeshEnabled(IExposedPlugin plugin) =>
-        plugin.IsLoaded &&
+    internal static bool IsOriginalVnavmesh(IExposedPlugin plugin) =>
         string.Equals(plugin.InternalName, vnavmeshIPC.INTERNAL_NAME, StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(plugin.Name, "vnavmesh CN", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(plugin.Manifest.Author, "veyn, AtmoOmen", StringComparison.OrdinalIgnoreCase);
