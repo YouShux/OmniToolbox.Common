@@ -1201,7 +1201,9 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
         BuddyEquip = 1013,
         Mount = 1322,
         UnlockLink = 2633,
+        TripleTriadCard = 3357,
         Ornament = 20086,
+        FramersKit = 29459,
         Glasses = 37312
     }
 
