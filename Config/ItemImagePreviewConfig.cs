@@ -12,6 +12,12 @@ public sealed class ItemImagePreviewConfig
 
     public bool ShowFashionAccessories { get; set; } = true;
 
+    public bool ShowPortraits { get; set; } = true;
+
+    public bool ShowTripleTriadCards { get; set; } = true;
+
+    public bool ShowFacePaints { get; set; } = true;
+
     public bool ShowExchangeRewards { get; set; } = true;
 
     public float Scale { get; set; } = 1f;
