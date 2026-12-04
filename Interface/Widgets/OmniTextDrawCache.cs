@@ -119,6 +119,8 @@ internal sealed class OmniTextDrawCache(string name) : IDisposable
             texture.Size = size;
             using (var data = BufferBackedImDrawData.Create())
             {
+                data.ListPtr.PopClipRect();
+                data.ListPtr.PushClipRect(Vector2.Zero, size);
                 DrawImmediate(data.ListPtr, slot.Content.Text, new Vector2(3f) + slot.Content.Offset,
                     slot.Content.Size, slot.Content.Color, slot.Content.Opacity, font);
                 texture.Draw(data.ListPtr, Vector2.Zero, Vector2.One);
