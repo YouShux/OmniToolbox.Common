@@ -196,10 +196,13 @@ internal sealed unsafe class ItemDetailImagePreview : IDisposable
             {
                 ItemPreviewImageKind.PortraitPlate => 340f,
                 ItemPreviewImageKind.FacePaint when image.Layers.Length > 1 => 320f,
+                ItemPreviewImageKind.Barding or
+                ItemPreviewImageKind.SoulShard => 160f,
                 ItemPreviewImageKind.Minion or
                 ItemPreviewImageKind.Hairstyle or
                 ItemPreviewImageKind.FashionAccessory or
-                ItemPreviewImageKind.FacePaint => 192f,
+                ItemPreviewImageKind.FacePaint or
+                ItemPreviewImageKind.Bestiary => 192f,
                 _ => 240f
             };
             var imageSize = OmniTheme.FitImageSize(sourceSize, baseMaxSize * nativeScale * scale);
@@ -238,7 +241,15 @@ internal sealed unsafe class ItemDetailImagePreview : IDisposable
                 drawList.PushClipRect(position, position + imageSize, true);
             }
 
-            if (hasCanvas)
+            if (image.UseIconFrame)
+            {
+                var layer = image.Layers[0];
+                var iconMin = position + imageSize * new Vector2(0.042f, 0.042f);
+                var iconMax = position + imageSize - imageSize * new Vector2(0.042f, 0.078f);
+                drawList.AddImage(resolvedTextures[0]!.Handle, iconMin, iconMax, layer.UvMin, layer.UvMax);
+                FramedGameIcon.DrawFrame(drawList, position, imageSize);
+            }
+            else if (hasCanvas)
             {
                 var layerScale = imageSize / image.CanvasSize;
                 for (var i = 0; i < image.Layers.Length; i++)
@@ -246,12 +257,13 @@ internal sealed unsafe class ItemDetailImagePreview : IDisposable
                     var layer = image.Layers[i];
                     var layerMin = position + layer.Position * layerScale;
                     var layerMax = layerMin + layer.Size * layerScale;
-                    drawList.AddImage(resolvedTextures[i]!.Handle, layerMin, layerMax);
+                    drawList.AddImage(resolvedTextures[i]!.Handle, layerMin, layerMax, layer.UvMin, layer.UvMax);
                 }
             }
             else
             {
-                drawList.AddImage(resolvedTextures[0]!.Handle, position, position + imageSize);
+                var layer = image.Layers[0];
+                drawList.AddImage(resolvedTextures[0]!.Handle, position, position + imageSize, layer.UvMin, layer.UvMax);
             }
 
             if (image.ClipToCanvas)

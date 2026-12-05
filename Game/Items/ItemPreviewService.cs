@@ -1202,9 +1202,12 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
         Mount = 1322,
         UnlockLink = 2633,
         TripleTriadCard = 3357,
+        FieldNote = 19743,
         Ornament = 20086,
         FramersKit = 29459,
-        Glasses = 37312
+        Glasses = 37312,
+        OccultRecord = 43141,
+        SoulShard = 43142
     }
 
     private readonly record struct PreviewTarget

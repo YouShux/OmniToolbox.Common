@@ -16,6 +16,25 @@ public sealed unsafe partial class ItemPreviewService
     private readonly Dictionary<(uint HairstyleID, uint ItemID), uint>       hairstyleIconCache       = [];
     private (byte Tribe, byte Sex)?                                          hairstyleIconCachePlayer;
     private Dictionary<(byte UnlockType, uint Criteria), PortraitPreview>?   portraitPreviewCache;
+    private Dictionary<uint, uint>?                                          occultRecordImageCache;
+    private Dictionary<uint, uint>?                                          mahjongVoiceImageCache;
+
+    internal static uint BuildImagePreviewConfigMask(ItemImagePreviewConfig config) =>
+        (config.ShowMounts ? 1u << 0 : 0u) |
+        (config.ShowMinions ? 1u << 1 : 0u) |
+        (config.ShowHairstyles ? 1u << 2 : 0u) |
+        (config.ShowPaintings ? 1u << 3 : 0u) |
+        (config.ShowFashionAccessories ? 1u << 4 : 0u) |
+        (config.ShowPortraits ? 1u << 5 : 0u) |
+        (config.ShowTripleTriadCards ? 1u << 6 : 0u) |
+        (config.ShowFacePaints ? 1u << 7 : 0u) |
+        (config.ShowExchangeRewards ? 1u << 8 : 0u) |
+        (config.ShowBardings ? 1u << 9 : 0u) |
+        (config.ShowFieldNotes ? 1u << 10 : 0u) |
+        (config.ShowOccultRecords ? 1u << 11 : 0u) |
+        (config.ShowMahjongVoices ? 1u << 12 : 0u) |
+        (config.ShowBestiary ? 1u << 13 : 0u) |
+        (config.ShowSoulShards ? 1u << 14 : 0u);
 
     public uint ResolveCollectionIcon(CollectionEntry item)
     {
@@ -110,6 +129,26 @@ public sealed unsafe partial class ItemPreviewService
                 preview = ItemPreviewImage.Single(
                     BuildImageTexturePath(TRIPLE_TRIAD_CARD_ICON_BASE + entry.ID, true),
                     ItemPreviewImageKind.TripleTriadCard,
+                    entry.IsUnlocked);
+                return ItemPreviewImageLookup.Found;
+            case CollectionType.Barding when config.ShowBardings &&
+                                             LuminaGetter.TryGetRow<BuddyEquip>(entry.ID, out var barding):
+                var bardingIcon = barding.IconBody != 0 ? (uint)barding.IconBody : (uint)barding.IconHead;
+                if (bardingIcon == 0)
+                {
+                    return ItemPreviewImageLookup.NotFound;
+                }
+
+                preview = ItemPreviewImage.Single(
+                    BuildImageTexturePath(bardingIcon, true),
+                    ItemPreviewImageKind.Barding,
+                    entry.IsUnlocked,
+                    useIconFrame: true);
+                return ItemPreviewImageLookup.Found;
+            case CollectionType.Bestiary when config.ShowBestiary && entry.IconID != 0:
+                preview = ItemPreviewImage.Single(
+                    BuildImageTexturePath(entry.IconID, true),
+                    ItemPreviewImageKind.Bestiary,
                     entry.IsUnlocked);
                 return ItemPreviewImageLookup.Found;
             default:
@@ -215,6 +254,34 @@ public sealed unsafe partial class ItemPreviewService
             return true;
         }
 
+        if (config.ShowFieldNotes &&
+            hasItem &&
+            TryResolveFieldNoteImage(item, out preview))
+        {
+            return true;
+        }
+
+        if (config.ShowOccultRecords &&
+            hasItem &&
+            TryResolveOccultRecordImage(item, out preview))
+        {
+            return true;
+        }
+
+        if (config.ShowMahjongVoices &&
+            hasItem &&
+            TryResolveMahjongVoiceImage(item, out preview))
+        {
+            return true;
+        }
+
+        if (config.ShowSoulShards &&
+            hasItem &&
+            TryResolveSoulShardImage(item, out preview))
+        {
+            return true;
+        }
+
         if (!itemPreviewTargets.TryGetValue(itemID, out var target))
         {
             return false;
@@ -265,6 +332,24 @@ public sealed unsafe partial class ItemPreviewService
                     BuildImageTexturePath(ornament.Icon + 59_000U, true),
                     ItemPreviewImageKind.FashionAccessory,
                     ornamentPlayerState != null && ornamentPlayerState->IsOrnamentUnlocked(target.ID));
+                return true;
+            case CollectionType.Barding when config.ShowBardings &&
+                                             LuminaGetter.TryGetRow<BuddyEquip>(target.ID, out var barding):
+                var bardingIcon = hasItem && item.Icon != 0
+                    ? (uint)item.Icon
+                    : barding.IconBody != 0
+                        ? (uint)barding.IconBody
+                        : (uint)barding.IconHead;
+                if (bardingIcon == 0)
+                {
+                    return false;
+                }
+
+                preview = ItemPreviewImage.Single(
+                    BuildImageTexturePath(bardingIcon, true),
+                    ItemPreviewImageKind.Barding,
+                    DalamudServices.UnlockState.IsBuddyEquipUnlocked(barding),
+                    useIconFrame: true);
                 return true;
             default:
                 return false;
@@ -425,6 +510,209 @@ public sealed unsafe partial class ItemPreviewService
         }
     }
 
+    private static bool TryResolveFieldNoteImage
+    (
+        Item                 item,
+        out ItemPreviewImage preview
+    )
+    {
+        preview = default;
+        if (!item.ItemAction.IsValid)
+        {
+            return false;
+        }
+
+        var action = item.ItemAction.Value;
+        if (action.Action.RowId != (uint)ItemActionKind.FieldNote)
+        {
+            return false;
+        }
+
+        var noteID = (uint)action.Data[0];
+        if (noteID == 0 ||
+            !LuminaGetter.TryGetRow<MYCWarResultNotebook>(noteID, out var fieldNote) ||
+            fieldNote.Image <= 0)
+        {
+            return false;
+        }
+
+        var exdItem = ExdModule.GetItemRowById(item.RowId);
+        var uiState = UIState.Instance();
+        preview = ItemPreviewImage.Single(
+            BuildImageTexturePath((uint)fieldNote.Image, true),
+            ItemPreviewImageKind.FieldNote,
+            exdItem != null &&
+            uiState != null &&
+            uiState->IsItemActionUnlocked(exdItem) == 1);
+        return true;
+    }
+
+    private bool TryResolveOccultRecordImage
+    (
+        Item                 item,
+        out ItemPreviewImage preview
+    )
+    {
+        preview = default;
+        if (!item.ItemAction.IsValid)
+        {
+            return false;
+        }
+
+        var action = item.ItemAction.Value;
+        if (action.Action.RowId != (uint)ItemActionKind.OccultRecord || action.Data[0] == 0)
+        {
+            return false;
+        }
+
+        occultRecordImageCache ??= BuildOccultRecordImageCache();
+        if (!occultRecordImageCache.TryGetValue(action.Data[0], out var imageID))
+        {
+            return false;
+        }
+
+        preview = ItemPreviewImage.Single(
+            BuildImageTexturePath(imageID, true),
+            ItemPreviewImageKind.OccultRecord,
+            DalamudServices.UnlockState.IsItemUnlocked(item));
+        return true;
+    }
+
+    private bool TryResolveMahjongVoiceImage
+    (
+        Item                 item,
+        out ItemPreviewImage preview
+    )
+    {
+        preview = default;
+        if (!item.ItemAction.IsValid)
+        {
+            return false;
+        }
+
+        var action = item.ItemAction.Value;
+        if (action.Action.RowId != (uint)ItemActionKind.UnlockLink || action.Data[0] == 0)
+        {
+            return false;
+        }
+
+        mahjongVoiceImageCache ??= BuildMahjongVoiceImageCache();
+        if (!mahjongVoiceImageCache.TryGetValue(action.Data[0], out var imageID))
+        {
+            return false;
+        }
+
+        preview = ItemPreviewImage.Single(
+            BuildImageTexturePath(imageID, true),
+            ItemPreviewImageKind.MahjongVoice,
+            DalamudServices.UnlockState.IsItemUnlocked(item));
+        return true;
+    }
+
+    private static bool TryResolveSoulShardImage
+    (
+        Item                 item,
+        out ItemPreviewImage preview
+    )
+    {
+        preview = default;
+        if (!item.ItemAction.IsValid)
+        {
+            return false;
+        }
+
+        var action = item.ItemAction.Value;
+        if (action.Action.RowId != (uint)ItemActionKind.SoulShard)
+        {
+            return false;
+        }
+
+        var supportJobID = (uint)action.Data[0];
+        if (supportJobID >= MKD_SUPPORT_JOB_MAX_SLOTS ||
+            !LuminaGetter.TryGetRow<MKDSupportJob>(supportJobID, out _))
+        {
+            return false;
+        }
+
+        var col = supportJobID % MKD_SUPPORT_JOB_ATLAS_COLUMNS;
+        var row = supportJobID / MKD_SUPPORT_JOB_ATLAS_COLUMNS;
+        var uvMin = new Vector2(
+            col / (float)MKD_SUPPORT_JOB_ATLAS_COLUMNS,
+            row / (float)MKD_SUPPORT_JOB_ATLAS_ROWS);
+        var uvMax = new Vector2(
+            (col + 1) / (float)MKD_SUPPORT_JOB_ATLAS_COLUMNS,
+            (row + 1) / (float)MKD_SUPPORT_JOB_ATLAS_ROWS);
+        var exdItem = ExdModule.GetItemRowById(item.RowId);
+        var uiState = UIState.Instance();
+        preview = ItemPreviewImage.SubRect(
+            MKD_SUPPORT_JOB_TEXTURE_PATH,
+            new Vector2(MKD_SUPPORT_JOB_SPRITE_WIDTH, MKD_SUPPORT_JOB_SPRITE_HEIGHT),
+            uvMin,
+            uvMax,
+            ItemPreviewImageKind.SoulShard,
+            exdItem != null &&
+            uiState != null &&
+            uiState->IsItemActionUnlocked(exdItem) == 1);
+        return true;
+    }
+
+    private static Dictionary<uint, uint> BuildOccultRecordImageCache()
+    {
+        var cache = new Dictionary<uint, uint>();
+        foreach (var row in LuminaGetter.Get<MKDLore>())
+        {
+            if (row.RowId != 0 && row.UnlockLink != 0 && row.Image != 0)
+            {
+                cache.TryAdd(row.UnlockLink, row.Image);
+            }
+        }
+
+        return cache;
+    }
+
+    private static Dictionary<uint, uint> BuildMahjongVoiceImageCache()
+    {
+        var cache = new Dictionary<uint, uint>();
+        foreach (var npc in LuminaGetter.Get<EmjVoiceNpc>())
+        {
+            if (npc.RowId == 0 ||
+                npc.UnlockLink == 0 ||
+                !LuminaGetter.TryGetSubRowAll<EmjCostume>(npc.RowId, out var costumes))
+            {
+                continue;
+            }
+
+            uint fallbackImage = 0;
+            uint selectedImage = 0;
+            foreach (var costume in costumes)
+            {
+                if (costume.Image == 0)
+                {
+                    continue;
+                }
+
+                if (fallbackImage == 0)
+                {
+                    fallbackImage = costume.Image;
+                }
+
+                if (costume.SubrowId == npc.EmjCostume)
+                {
+                    selectedImage = costume.Image;
+                    break;
+                }
+            }
+
+            var imageID = selectedImage != 0 ? selectedImage : fallbackImage;
+            if (imageID != 0)
+            {
+                cache.TryAdd(npc.UnlockLink, imageID);
+            }
+        }
+
+        return cache;
+    }
+
     private static Dictionary<(byte UnlockType, uint Criteria), PortraitPreview> BuildPortraitPreviewCache()
     {
         var conditionKeys = new Dictionary<uint, (byte UnlockType, uint Criteria)>();
@@ -438,6 +726,11 @@ public sealed unsafe partial class ItemPreviewService
             if (condition.UnlockType1 == BANNER_CONDITION_FRAMERS_KIT)
             {
                 conditionKeys[condition.RowId] = (BANNER_CONDITION_FRAMERS_KIT, condition.UnlockCriteria1[0].RowId);
+            }
+            else if (condition.UnlockType1 == BANNER_CONDITION_FRAMERS_KIT_ARRAY &&
+                     TryResolveFramerKitArrayTarget(condition.UnlockCriteria1[0].RowId, out var kitID))
+            {
+                conditionKeys[condition.RowId] = (BANNER_CONDITION_FRAMERS_KIT, kitID);
             }
             else if (condition.UnlockType1 == BANNER_CONDITION_UNLOCK_LINK &&
                      condition.UnlockCriteria1[0].RowId != 0)
@@ -615,6 +908,43 @@ public sealed unsafe partial class ItemPreviewService
         return cache;
     }
 
+    private static bool TryResolveFramerKitArrayTarget
+    (
+        uint     arrayRowID,
+        out uint kitID
+    )
+    {
+        kitID = 0;
+        if (arrayRowID == 0 ||
+            !LuminaGetter.TryGetRow<GameConditionValueArray>(arrayRowID, out var array))
+        {
+            return false;
+        }
+
+        // PvP 排位阶梯肖像条件将高段位至本段位可解锁该样式的教材 ID 依次写入 8 槽数组，末位非零项即本段位教材。
+        ReadOnlySpan<uint> values =
+        [
+            array.Unknown0,
+            array.Unknown1,
+            array.Unknown2,
+            array.Unknown3,
+            array.Unknown4,
+            array.Unknown5,
+            array.Unknown6,
+            array.Unknown7
+        ];
+        for (var i = values.Length - 1; i >= 0; i--)
+        {
+            if (values[i] != 0)
+            {
+                kitID = values[i];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void AddLayer
     (
         List<ItemPreviewLayer> layers,
@@ -691,8 +1021,20 @@ public sealed unsafe partial class ItemPreviewService
     (
         string  TexturePath,
         Vector2 Position,
-        Vector2 Size
-    );
+        Vector2 Size,
+        Vector2 UvMin,
+        Vector2 UvMax
+    )
+    {
+        public ItemPreviewLayer
+        (
+            string  texturePath,
+            Vector2 position,
+            Vector2 size
+        ) : this(texturePath, position, size, Vector2.Zero, Vector2.One)
+        {
+        }
+    }
 
     internal readonly record struct ItemPreviewImage
     (
@@ -700,15 +1042,27 @@ public sealed unsafe partial class ItemPreviewService
         Vector2              CanvasSize,
         ItemPreviewImageKind Kind,
         bool                 IsUnlocked,
-        bool                 ClipToCanvas = false
+        bool                 ClipToCanvas = false,
+        bool                 UseIconFrame = false
     )
     {
         public static ItemPreviewImage Single
         (
             string               texturePath,
             ItemPreviewImageKind kind,
+            bool                 isUnlocked,
+            bool                 useIconFrame = false
+        ) => new([new(texturePath, Vector2.Zero, Vector2.Zero)], Vector2.Zero, kind, isUnlocked, UseIconFrame: useIconFrame);
+
+        public static ItemPreviewImage SubRect
+        (
+            string               texturePath,
+            Vector2              canvasSize,
+            Vector2              uvMin,
+            Vector2              uvMax,
+            ItemPreviewImageKind kind,
             bool                 isUnlocked
-        ) => new([new(texturePath, Vector2.Zero, Vector2.Zero)], Vector2.Zero, kind, isUnlocked);
+        ) => new([new(texturePath, Vector2.Zero, canvasSize, uvMin, uvMax)], canvasSize, kind, isUnlocked);
     }
 
     internal enum ItemPreviewImageKind
@@ -721,7 +1075,13 @@ public sealed unsafe partial class ItemPreviewService
         Portrait,
         PortraitPlate,
         TripleTriadCard,
-        FacePaint
+        FacePaint,
+        Barding,
+        FieldNote,
+        OccultRecord,
+        MahjongVoice,
+        Bestiary,
+        SoulShard
     }
 
     internal enum ItemPreviewImageLookup
@@ -739,7 +1099,14 @@ public sealed unsafe partial class ItemPreviewService
     private const ushort FACE_PAINT_UNLOCK_LINK_GROUP = 9390;
     private const byte BANNER_CONDITION_UNLOCK_LINK = 2;
     private const byte BANNER_CONDITION_FRAMERS_KIT = 9;
+    private const byte BANNER_CONDITION_FRAMERS_KIT_ARRAY = 11;
     private const int FACE_PAINT_MENU_INDEX = 7;
+    private const string MKD_SUPPORT_JOB_TEXTURE_PATH = "ui/uld/mkdsupportjob_hr1.tex";
+    private const uint MKD_SUPPORT_JOB_ATLAS_COLUMNS = 10;
+    private const uint MKD_SUPPORT_JOB_ATLAS_ROWS = 6;
+    private const uint MKD_SUPPORT_JOB_MAX_SLOTS = 30;
+    private const float MKD_SUPPORT_JOB_SPRITE_WIDTH = 80f;
+    private const float MKD_SUPPORT_JOB_SPRITE_HEIGHT = 116f;
 
     #endregion
 }
