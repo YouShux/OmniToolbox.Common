@@ -21,7 +21,8 @@ public sealed class TreeHouseConfig
         "AutoTalkSkip",
         "AutoCutsceneSkip",
         "AutoConfirmAreaTravel",
-        "FastSearchResults"
+        "FastSearchResults",
+        "AutoMemoryCleanup"
     ];
 
     private readonly Dictionary<string, object> moduleConfigs = new(StringComparer.Ordinal);

@@ -18,6 +18,18 @@ public sealed class ItemImagePreviewConfig
 
     public bool ShowFacePaints { get; set; } = true;
 
+    public bool ShowBardings { get; set; } = true;
+
+    public bool ShowFieldNotes { get; set; } = true;
+
+    public bool ShowOccultRecords { get; set; } = true;
+
+    public bool ShowMahjongVoices { get; set; } = true;
+
+    public bool ShowBestiary { get; set; } = true;
+
+    public bool ShowSoulShards { get; set; } = true;
+
     public bool ShowExchangeRewards { get; set; } = true;
 
     public float Scale { get; set; } = 1f;
