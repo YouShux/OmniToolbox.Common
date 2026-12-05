@@ -10,7 +10,7 @@ namespace OmniToolbox.Commands;
 public static class OmniCommandCatalog
 {
     private static readonly Lazy<FrozenDictionary<string, OmniCommandDefinition>> Aliases            = new(CreateAliases);
-    private static readonly Regex                                                 CommandTextPattern = new(@"(?<prefix>/omni[ \t]+)(?<name>\S+)",
+    private static readonly Regex                                                 CommandTextPattern = new(@"(?<prefix>/omni[ \t]+)(?<name>\S+)(?:(?<argSpace>[ \t]+)(?<arg>(?!/omni\b)\S+))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static CommandDisplayMode                                             DisplayMode;
 
@@ -90,9 +90,17 @@ public static class OmniCommandCatalog
                 return match.Value;
 
             var name = definition.Name;
+            var arg = match.Groups["arg"].Value;
             if (DisplayMode == CommandDisplayMode.Chinese)
-                name = OmniLoc.Get(definition.NameKey, language ?? ChineseDisplayLanguage());
-            return $"{match.Groups["prefix"].Value}{name}";
+            {
+                var targetLanguage = language ?? ChineseDisplayLanguage();
+                name = OmniLoc.Get(definition.NameKey, targetLanguage);
+                if (arg.Length != 0)
+                    arg = FormatChineseArgument(definition.Name, arg, targetLanguage == UILanguage.TraditionalChinese);
+            }
+            return arg.Length == 0
+                ? $"{match.Groups["prefix"].Value}{name}"
+                : $"{match.Groups["prefix"].Value}{name}{match.Groups["argSpace"].Value}{arg}";
         });
     }
 
@@ -102,12 +110,58 @@ public static class OmniCommandCatalog
             return FormatDisplayText(text);
 
         var language = ChineseDisplayLanguage();
+        var isTraditional = language == UILanguage.TraditionalChinese;
         var moduleTitle = OmniLoc.Get(module, "Title", language);
         return CommandTextPattern.Replace(text, match =>
-            string.Equals(match.Groups["name"].Value, module.ModuleName, StringComparison.OrdinalIgnoreCase)
-                ? $"{match.Groups["prefix"].Value}{moduleTitle}"
-                : FormatDisplayText(match.Value, language));
+        {
+            if (!string.Equals(match.Groups["name"].Value, module.ModuleName, StringComparison.OrdinalIgnoreCase))
+                return FormatDisplayText(match.Value, language);
+
+            var arg = match.Groups["arg"].Value;
+            if (arg.Length == 0)
+                return $"{match.Groups["prefix"].Value}{moduleTitle}";
+
+            var formattedArg = FormatChineseArgument(module.ModuleName, arg, isTraditional);
+            return $"{match.Groups["prefix"].Value}{moduleTitle}{match.Groups["argSpace"].Value}{formattedArg}";
+        });
     }
+
+    private static string FormatChineseArgument
+    (
+        string canonicalCommand,
+        string argument,
+        bool   isTraditional
+    ) => canonicalCommand switch
+    {
+        "FriendListInDuty" => argument.ToLowerInvariant() switch
+        {
+            "open" => isTraditional ? "打開" : "打开",
+            "refresh" => "刷新",
+            _ => argument
+        },
+        "island" => argument.ToLowerInvariant() switch
+        {
+            "enter" => isTraditional ? "進入" : "进入",
+            "[enter]" => isTraditional ? "[進入]" : "[进入]",
+            _ => argument
+        },
+        "specialscenario" => argument.ToLowerInvariant() switch
+        {
+            "bozja" => isTraditional ? "南方博茲雅戰線" : "南方博兹雅战线",
+            "zadnor" => isTraditional ? "扎杜諾爾高原" : "扎杜诺尔高原",
+            _ => argument
+        },
+        "autodeepdungeon" => argument.ToLowerInvariant() switch
+        {
+            "[potd|hoh|eo|pt]" => isTraditional ? "[死者宮殿|天之御柱|正統優雷卡|朝聖交錯路]" : "[死者宫殿|天之御柱|正统优雷卡|朝圣交错路]",
+            "potd" => isTraditional ? "死者宮殿" : "死者宫殿",
+            "hoh" => "天之御柱",
+            "eo" => isTraditional ? "正統優雷卡" : "正统优雷卡",
+            "pt" => isTraditional ? "朝聖交錯路" : "朝圣交错路",
+            _ => argument
+        },
+        _ => argument
+    };
 
     private static UILanguage ChineseDisplayLanguage() =>
         OmniLoc.CurrentLanguage == UILanguage.TraditionalChinese
@@ -237,7 +291,7 @@ public static class OmniCommandCatalog
         new("chatcn", "国服频道", "[消息]", "切换到国服频道或发送消息", "ChatFrameOptimization", OmniCommandArguments.Optional),
         new("mooglemail", "虚空莫古邮件", "", "打开莫古邮件", "VoidMoogleMail", OmniCommandArguments.None),
         new("housingsearch", "售房查询", "", "打开售房查询", "HousingSales", OmniCommandArguments.None),
-        new("island", "自动无人岛", "[enter]", "打开无人岛管理；enter 自动前往无人岛", "AutoIslandSanctuary", OmniCommandArguments.Optional),
+        new("island", "自动无人岛", "[enter]", "打开无人岛管理；加“进入”自动前往无人岛", "AutoIslandSanctuary", OmniCommandArguments.Optional),
         new("ishgardrestoration", "自动重建伊修加德", "", "打开伊修加德重建设置", "AutoIshgardRestoration", OmniCommandArguments.None),
         new("relogin", "重新登录", "<角色名@服务器>", "重新登录指定角色", "AutoLogin", OmniCommandArguments.Required),
         new("battlehornpreset", "兽笛设置", "<方案名>", "应用指定兽笛方案", "BetterNotebooks", OmniCommandArguments.Required),
