@@ -8,6 +8,7 @@ using OmenTools.Interop.Game.Helpers;
 using OmniToolbox.Config;
 using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
+using TreeToolKit;
 using TreeTools.Lifecycle;
 using static OmniToolbox.Items.ItemPreviewService;
 
@@ -160,10 +161,9 @@ internal sealed unsafe class ItemDetailImagePreview : IDisposable
         }
 
         var addon = AddonHelper.GetByName(ADDON_NAME);
-        if (addon == null ||
-            !addon->IsVisible ||
-            addon->RootNode == null ||
-            addon->WindowNode == null)
+        if (!NativeAddonExtensions.IsDrawn(addon) ||
+            addon->WindowNode == null ||
+            !addon->WindowNode->AtkResNode.GetVisibility())
         {
             return;
         }
@@ -197,6 +197,7 @@ internal sealed unsafe class ItemDetailImagePreview : IDisposable
                 ItemPreviewImageKind.PortraitPlate => 340f,
                 ItemPreviewImageKind.FacePaint when image.Layers.Length > 1 => 320f,
                 ItemPreviewImageKind.Barding or
+                ItemPreviewImageKind.Glasses or
                 ItemPreviewImageKind.SoulShard => 160f,
                 ItemPreviewImageKind.Minion or
                 ItemPreviewImageKind.Hairstyle or

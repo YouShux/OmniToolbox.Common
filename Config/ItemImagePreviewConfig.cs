@@ -12,6 +12,8 @@ public sealed class ItemImagePreviewConfig
 
     public bool ShowFashionAccessories { get; set; } = true;
 
+    public bool ShowGlasses { get; set; } = true;
+
     public bool ShowPortraits { get; set; } = true;
 
     public bool ShowTripleTriadCards { get; set; } = true;

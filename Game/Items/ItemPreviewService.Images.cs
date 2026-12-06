@@ -34,7 +34,8 @@ public sealed unsafe partial class ItemPreviewService
         (config.ShowOccultRecords ? 1u << 11 : 0u) |
         (config.ShowMahjongVoices ? 1u << 12 : 0u) |
         (config.ShowBestiary ? 1u << 13 : 0u) |
-        (config.ShowSoulShards ? 1u << 14 : 0u);
+        (config.ShowSoulShards ? 1u << 14 : 0u) |
+        (config.ShowGlasses ? 1u << 15 : 0u);
 
     public uint ResolveCollectionIcon(CollectionEntry item)
     {
@@ -74,6 +75,24 @@ public sealed unsafe partial class ItemPreviewService
         out ItemPreviewImage   preview
     )
     {
+        if (entry.Type == CollectionType.Glasses)
+        {
+            if (config.ShowGlasses &&
+                LuminaGetter.TryGetRow<Glasses>(entry.ID, out var glasses) &&
+                glasses.Icon > 0)
+            {
+                preview = ItemPreviewImage.Single(
+                    BuildImageTexturePath((uint)glasses.Icon, true),
+                    ItemPreviewImageKind.Glasses,
+                    entry.IsUnlocked,
+                    useIconFrame: true);
+                return ItemPreviewImageLookup.Found;
+            }
+
+            preview = default;
+            return ItemPreviewImageLookup.NotFound;
+        }
+
         if (entry.ItemID is { } itemID)
         {
             var result = ResolveImagePreview(itemID, config, out preview);
@@ -332,6 +351,15 @@ public sealed unsafe partial class ItemPreviewService
                     BuildImageTexturePath(ornament.Icon + 59_000U, true),
                     ItemPreviewImageKind.FashionAccessory,
                     ornamentPlayerState != null && ornamentPlayerState->IsOrnamentUnlocked(target.ID));
+                return true;
+            case CollectionType.Glasses when config.ShowGlasses &&
+                                             LuminaGetter.TryGetRow<Glasses>(target.ID, out var glasses) &&
+                                             glasses.Icon > 0:
+                preview = ItemPreviewImage.Single(
+                    BuildImageTexturePath((uint)glasses.Icon, true),
+                    ItemPreviewImageKind.Glasses,
+                    DalamudServices.UnlockState.IsGlassesUnlocked(glasses),
+                    useIconFrame: true);
                 return true;
             case CollectionType.Barding when config.ShowBardings &&
                                              LuminaGetter.TryGetRow<BuddyEquip>(target.ID, out var barding):
@@ -1072,6 +1100,7 @@ public sealed unsafe partial class ItemPreviewService
         Minion,
         Hairstyle,
         FashionAccessory,
+        Glasses,
         Portrait,
         PortraitPlate,
         TripleTriadCard,

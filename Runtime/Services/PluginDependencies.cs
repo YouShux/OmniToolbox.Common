@@ -21,12 +21,18 @@ public static class PluginDependencies
         string.Equals(plugin.InternalName, "AutoDuty", StringComparison.OrdinalIgnoreCase) &&
         string.Equals(plugin.Name, "AutoDuty CN", StringComparison.OrdinalIgnoreCase);
 
-    internal static bool IsAutoDutyCNEnabled() =>
+    public static bool IsAutoDutyCNEnabled() =>
         DalamudServices.PluginInterface.InstalledPlugins.Any(static plugin => plugin.IsLoaded && IsAutoDutyCN(plugin));
 
     internal static string? GetVnavmeshFailure()
     {
-        if (!vnavmeshIPC.IsPluginEnabled()) return "vnavmesh_unavailable";
+        if (!vnavmeshIPC.IsPluginEnabled())
+        {
+            if (DalamudServices.PluginInterface.InstalledPlugins.Any(static plugin =>
+                    plugin.IsLoaded && IsOriginalVnavmesh(plugin)))
+                return "vnavmesh_original_enabled";
+            return "vnavmesh_unavailable";
+        }
         const string isReady = "vnavmesh.Nav.IsReady";
         return DalamudServices.PluginInterface.GetIpcSubscriber<bool>(isReady).HasFunction
             ? null : $"navigation_ipc_unavailable:{isReady}";
@@ -74,10 +80,14 @@ public static class PluginDependencies
         return loaded;
     }
 
-    internal static bool IsOriginalVnavmesh(IExposedPlugin plugin) =>
+    public static bool IsVnavmeshCN(IExposedPlugin plugin) =>
         string.Equals(plugin.InternalName, vnavmeshIPC.INTERNAL_NAME, StringComparison.OrdinalIgnoreCase) &&
-        !string.Equals(plugin.Name, "vnavmesh CN", StringComparison.OrdinalIgnoreCase) &&
-        !string.Equals(plugin.Manifest.Author, "veyn, AtmoOmen", StringComparison.OrdinalIgnoreCase);
+        (string.Equals(plugin.Name, "vnavmesh CN", StringComparison.OrdinalIgnoreCase) ||
+         plugin.Manifest.Author.Contains("AtmoOmen", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsOriginalVnavmesh(IExposedPlugin plugin) =>
+        string.Equals(plugin.InternalName, vnavmeshIPC.INTERNAL_NAME, StringComparison.OrdinalIgnoreCase) &&
+        !IsVnavmeshCN(plugin);
 
     internal static bool IsOriginalBossModEnabled(IEnumerable<IExposedPlugin> plugins) =>
         plugins.Any(static plugin => plugin.IsLoaded &&
