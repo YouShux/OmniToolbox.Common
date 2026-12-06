@@ -47,7 +47,7 @@ internal sealed partial class GameDataCache
                         continue;
                     }
                     var document = input.Document;
-                    if (fileName is "WikiItemSources.json" or "FishingSources.json")
+                    if (fileName is "WikiItemSources.json" or "FishingSources.json" or "CombatActions.json" or "CombatStatuses.json")
                     {
                         if (input.GeneratedAtUTC < DateTimeOffset.Parse(Data.RuntimeIndex.Resources[fileName].GeneratedAtUTC
                                 ?? throw new InvalidDataException($"Missing bundled data timestamp: {fileName}"),
@@ -56,6 +56,8 @@ internal sealed partial class GameDataCache
                     }
                     if (fileName == "WikiItemSources.json") ValidateWikiCommunityData(document.RootElement, cancellationToken);
                     else if (fileName == "FishingSources.json") ValidateFishingCommunityData(document.RootElement, cancellationToken);
+                    else if (fileName == "CombatActions.json") ValidateCombatActionsCommunityData(document.RootElement, cancellationToken);
+                    else if (fileName == "CombatStatuses.json") ValidateCombatStatusesCommunityData(document.RootElement, cancellationToken);
                     Data.MarkValidated(input);
                 }
 
@@ -263,6 +265,71 @@ internal sealed partial class GameDataCache
             root.GetProperty("itemCount").GetInt32() != itemIDs.Count || root.GetProperty("relationCount").GetInt32() != rowCount)
             throw new InvalidDataException("Historical equipment source counts do not match.");
         Data.MarkEquipmentValidated(csvInput, metadataInput);
+    }
+
+    private static void ValidateCombatActionsCommunityData(JsonElement root, CancellationToken cancellationToken)
+    {
+        if (root.GetProperty("schemaVersion").GetInt32() != 1)
+            throw new InvalidDataException("Unsupported combat actions schema.");
+        if (string.IsNullOrWhiteSpace(root.GetProperty("generatedAtUtc").GetString()))
+            throw new InvalidDataException("Missing combat actions timestamp.");
+
+        ValidateUniqueIDArray(root.GetProperty("aoeActions"), allowEmpty: false, cancellationToken);
+        ValidateUniqueIDArray(root.GetProperty("tankbusterActions"), allowEmpty: false, cancellationToken);
+        ValidateUniqueIDArray(root.GetProperty("excludedUltimateActions"), allowEmpty: true, cancellationToken);
+        ValidateIDListMap(root.GetProperty("visualCastToDamage"), cancellationToken);
+    }
+
+    private static void ValidateCombatStatusesCommunityData(JsonElement root, CancellationToken cancellationToken)
+    {
+        if (root.GetProperty("schemaVersion").GetInt32() != 1)
+            throw new InvalidDataException("Unsupported combat statuses schema.");
+        if (string.IsNullOrWhiteSpace(root.GetProperty("generatedAtUtc").GetString()))
+            throw new InvalidDataException("Missing combat statuses timestamp.");
+
+        var requiredNonEmpty = new[]
+        {
+            "damageDownStatuses",
+            "bleedStatuses",
+            "invincibleStatuses",
+            "magicReflectStatuses",
+            "physicalReflectStatuses",
+            "noCastingStatuses"
+        };
+        foreach (var field in requiredNonEmpty)
+            ValidateUniqueIDArray(root.GetProperty(field), allowEmpty: false, cancellationToken);
+
+        foreach (var field in new[] { "noMoveStatuses", "immobilizeStatuses", "actionLockedStatuses" })
+            ValidateUniqueIDArray(root.GetProperty(field), allowEmpty: true, cancellationToken);
+
+        ValidateIDListMap(root.GetProperty("forceSelectStatus2Status"), cancellationToken);
+    }
+
+    private static void ValidateUniqueIDArray(JsonElement array, bool allowEmpty, CancellationToken cancellationToken)
+    {
+        if (array.ValueKind != JsonValueKind.Array || (!allowEmpty && array.GetArrayLength() == 0))
+            throw new InvalidDataException("Invalid combat data ID array.");
+        var seen = new HashSet<uint>();
+        foreach (var item in array.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!seen.Add(ReadPositiveCommunityID(item)))
+                throw new InvalidDataException("Duplicate combat data ID.");
+        }
+    }
+
+    private static void ValidateIDListMap(JsonElement map, CancellationToken cancellationToken)
+    {
+        if (map.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid combat data ID map.");
+        foreach (var entry in map.EnumerateObject())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!uint.TryParse(entry.Name, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var key) || key == 0)
+                throw new InvalidDataException("Invalid combat data map key.");
+            ValidateUniqueIDArray(entry.Value, allowEmpty: false, cancellationToken);
+        }
     }
 
     private static uint ReadPositiveCommunityID(JsonElement value)

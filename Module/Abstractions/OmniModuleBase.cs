@@ -86,6 +86,8 @@ public abstract class OmniModuleBase : IAsyncDisposable
 
     public virtual bool HasSettings => false;
 
+    public virtual (string Label, Vector4 Color)? HeaderStatusLabel => null;
+
     internal async Task SetEnabledAsync
     (
         bool               enabled,

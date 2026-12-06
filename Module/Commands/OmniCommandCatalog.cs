@@ -151,13 +151,10 @@ public static class OmniCommandCatalog
             "zadnor" => isTraditional ? "扎杜諾爾高原" : "扎杜诺尔高原",
             _ => argument
         },
-        "autodeepdungeon" => argument.ToLowerInvariant() switch
+        "switchvnav" => argument.ToLowerInvariant() switch
         {
-            "[potd|hoh|eo|pt]" => isTraditional ? "[死者宮殿|天之御柱|正統優雷卡|朝聖交錯路]" : "[死者宫殿|天之御柱|正统优雷卡|朝圣交错路]",
-            "potd" => isTraditional ? "死者宮殿" : "死者宫殿",
-            "hoh" => "天之御柱",
-            "eo" => isTraditional ? "正統優雷卡" : "正统优雷卡",
-            "pt" => isTraditional ? "朝聖交錯路" : "朝圣交错路",
+            "original" => "原版",
+            "[cn|original]" => "[cn|原版]",
             _ => argument
         },
         _ => argument
@@ -256,7 +253,7 @@ public static class OmniCommandCatalog
         new("bts", "区域传送", "<地图/区域ID/以太水晶>", "按区域或名称选择水晶并传送", "BetterTeleportManagement", OmniCommandArguments.Required),
         new("teleportpanel", "传送面板", "", "打开传送面板", "BetterTeleportManagement", OmniCommandArguments.None),
         new("aetheryte", "更好的传送管理", "", "交互以太水晶传送管理", "BetterTeleportManagement", OmniCommandArguments.None),
-        new("worldtravel", "快捷跨界传送", "[世界名]", "打开跨界传送窗口或前往指定世界", "FastWorldTravel", OmniCommandArguments.Optional),
+        new("worldtravel", "快捷跨界传送", "[服务器]", "打开跨界传送窗口或前往指定服务器", "FastWorldTravel", OmniCommandArguments.Optional),
         new("inn", "旅馆", "", "进入附近旅馆", "InnEntry", OmniCommandArguments.None),
         new("bis", "BIS配装", "", "打开全职业 BIS 配装", "BestInSlotGear", OmniCommandArguments.None),
         new("chatlogreplay", "日志回放", "", "打开聊天日志回放", "ChatFrameOptimization", OmniCommandArguments.None),
@@ -284,7 +281,6 @@ public static class OmniCommandCatalog
         new("deepdungeon", "深宫无敌模式", "<高度偏移>", "临时调整高度偏移，输入高度偏移 ≥0 或切换区域时清除。", null, OmniCommandArguments.Required),
         new("antiknockback", "临时防击退", "", "临时开启或关闭防击退，重复输入或切换区域时清除。", null, OmniCommandArguments.Optional),
         new("antiforcemove", "临时免疫强制移动", "", "临时开启或关闭免疫强制移动，重复输入或切换区域时清除。", null, OmniCommandArguments.Optional),
-        new("autodeepdungeon", "自动深层迷宫", "[potd|hoh|eo|pt]", "打开自动深层迷宫窗口，或开始指定迷宫", "AutoDeepDungeon", OmniCommandArguments.Optional),
         new("leaveduty", "即刻退本", "", "离开当前副本", "InstantLeaveDuty", OmniCommandArguments.None),
         new("invulnerable", "无敌模式", "", "切换进入或退出无敌模式", "InvulnerableMode", OmniCommandArguments.None),
         new("relicreplicamap", "肝武", "", "导出肝武复制品对应表", null, OmniCommandArguments.None),
@@ -298,6 +294,7 @@ public static class OmniCommandCatalog
         new("bluemageset", "青魔技能预设", "<方案名>", "应用指定青魔技能预设", "BetterNotebooks", OmniCommandArguments.Required),
         new("retainerbell", "一键交互雇员铃", "", "交互雇员铃", "OneClickRetainerBell", OmniCommandArguments.None),
         new("treasuremap", "挖宝", "<宝图ID> <价格限制>", "开始指定宝图流程", "TreasureMap", OmniCommandArguments.Required),
+        new("switchvnav", "自动切换vnavmesh", "[cn|original]", "一键在原版与 CN 之间切换，可附加 cn 或 original 指定目标版本", "AutoSwitchVnavmesh", OmniCommandArguments.Optional),
         new("sendagentevent", "代理事件", "<AgentID> <事件类型> [参数...]", "发送指定 Agent 事件", null, OmniCommandArguments.Required)
     ]);
 }

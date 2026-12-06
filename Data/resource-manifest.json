@@ -134,6 +134,22 @@
       "update": "tools/game-data/update-equipment-source-supplement.mjs"
     },
     {
+      "name": "CombatActions.json",
+      "path": "Resources/Combat/CombatActions.json",
+      "group": "Community",
+      "source": "https://xivapi-v2.xivcdn.com/api; https://github.com/aeassist-acr/Resource; https://github.com/FFXIV-CombatReborn/BossModReborn; https://office.youshuomni.com/api/combat-data/v1/approved",
+      "version": "schema 1; per-file generatedAtUtc",
+      "update": "tools/game-data/update-combat-data.mjs"
+    },
+    {
+      "name": "CombatStatuses.json",
+      "path": "Resources/Combat/CombatStatuses.json",
+      "group": "Community",
+      "source": "https://xivapi-v2.xivcdn.com/api; https://github.com/aeassist-acr/Resource",
+      "version": "schema 1; per-file generatedAtUtc",
+      "update": "tools/game-data/update-combat-data.mjs"
+    },
+    {
       "name": "RelicMaterialSources.csv",
       "path": "Resources/Collections/RelicMaterialSources.csv",
       "group": "Collection",
