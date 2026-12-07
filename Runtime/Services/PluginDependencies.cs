@@ -12,6 +12,19 @@ public static class PluginDependencies
     internal const string RSR_PLUGIN = "RotationSolver";
     internal const string LAZY_LOOT_PLUGIN = "LazyLoot";
     internal const string ROTATION_CONFLICT_KEY = "Requirements.Rotation.Conflict";
+    internal const string AUTO_SWITCH_VNAVMESH_REQUIRED_CODE = "autoswitch_vnavmesh_required";
+
+    private static Func<bool>? autoSwitchVnavmeshEnabled;
+
+    internal static void SetAutoSwitchVnavmeshChecker(Func<bool>? checker) =>
+        autoSwitchVnavmeshEnabled = checker;
+
+    [System.Reflection.Obfuscation(Feature = "renaming", Exclude = true)]
+    public static bool IsAutoSwitchVnavmeshEnabled() =>
+        autoSwitchVnavmeshEnabled?.Invoke() == true;
+
+    public static string? GetAutoSwitchVnavmeshFailure() =>
+        IsAutoSwitchVnavmeshEnabled() ? null : AUTO_SWITCH_VNAVMESH_REQUIRED_CODE;
 
     internal static bool IsLoaded(string internalName) =>
         DalamudServices.PluginInterface.InstalledPlugins.Any(plugin => plugin.IsLoaded &&
