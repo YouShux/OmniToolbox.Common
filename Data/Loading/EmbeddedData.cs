@@ -35,6 +35,14 @@ internal static class EmbeddedData
         return owned.GetDungeonSources(cancellationToken);
     }
 
+    internal static QuestTurnInData GetQuestTurnIns(CancellationToken cancellationToken = default)
+    {
+        if (Snapshot is { } snapshot)
+            return snapshot.GetQuestTurnIns(cancellationToken);
+        using var owned = CreateRuntimeSnapshot();
+        return owned.GetQuestTurnIns(cancellationToken);
+    }
+
     private static GameDataSnapshot CreateRuntimeSnapshot()
     {
         var snapshot = new GameDataSnapshot();

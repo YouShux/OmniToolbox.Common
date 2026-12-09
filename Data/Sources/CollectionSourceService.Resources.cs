@@ -23,7 +23,8 @@ public sealed partial class CollectionSourceService
     private static (
         FrozenSet<uint> UnobtainableItemIds,
         Dictionary<uint, HashSet<CollectionSource>> ItemSources,
-        Dictionary<uint, HashSet<uint>> BlindBoxDropPools) ReadWikiItemSources
+        Dictionary<uint, HashSet<uint>> BlindBoxDropPools,
+        Dictionary<uint, HashSet<uint>> ContainerDropPools) ReadWikiItemSources
         (
             WikiItemData?                     preparedItems = null,
             IReadOnlyDictionary<uint, string>? preparedQuestNames = null,
@@ -165,6 +166,9 @@ public sealed partial class CollectionSourceService
         var blindBoxDropPools = BlindBoxCatalog.OrderedBlindBoxItemIds.ToDictionary(
             itemID => itemID,
             static _ => new HashSet<uint>());
+        var containerDropPools = BlindBoxCatalog.OrderedBlindBoxItemIds.ToDictionary(
+            itemID => itemID,
+            static _ => new HashSet<uint>());
         foreach (var item in wikiItems.Items)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -178,10 +182,20 @@ public sealed partial class CollectionSourceService
 
                 var itemSource = sources[index];
                 AddSource(itemSources, itemID, itemSource);
-                if (itemSource.Category == CollectionSourceCategory.Container &&
-                    blindBoxDropPools.TryGetValue(itemSource.SourceID, out var dropPool))
+                if (itemSource.Category == CollectionSourceCategory.Container && itemSource.SourceID != 0)
                 {
-                    dropPool.Add(itemID);
+                    if (blindBoxDropPools.TryGetValue(itemSource.SourceID, out var dropPool))
+                    {
+                        dropPool.Add(itemID);
+                    }
+
+                    if (!containerDropPools.TryGetValue(itemSource.SourceID, out var containerPool))
+                    {
+                        containerPool = [];
+                        containerDropPools.Add(itemSource.SourceID, containerPool);
+                    }
+
+                    containerPool.Add(itemID);
                 }
             }
         }
@@ -190,6 +204,12 @@ public sealed partial class CollectionSourceService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var dropPool = blindBoxDropPools[blindBoxItemID];
+            if (!containerDropPools.TryGetValue(blindBoxItemID, out var containerPool))
+            {
+                containerPool = [];
+                containerDropPools.Add(blindBoxItemID, containerPool);
+            }
+
             var containerSource = new CollectionSource(
                 CollectionSourceCategory.Container,
                 blindBoxItemID,
@@ -204,6 +224,7 @@ public sealed partial class CollectionSourceService
             {
                 AddSource(itemSources, rewardItemID, containerSource);
                 dropPool.Add(rewardItemID);
+                containerPool.Add(rewardItemID);
             }
         }
 
@@ -218,7 +239,8 @@ public sealed partial class CollectionSourceService
         return (
             wikiItems.UnobtainableItemIDs.ToFrozenSet(),
             itemSources,
-            blindBoxDropPools);
+            blindBoxDropPools,
+            containerDropPools);
     }
 
     private static bool TryGetQuestName

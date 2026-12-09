@@ -69,7 +69,7 @@
       <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\..\lib\TreeTools\Tools\GameData\Program.cs;$(MSBuildProjectDirectory)\Data\Runtime\*.cs;$(MSBuildProjectDirectory)\Data\Loading\GameDataCSV.cs" />
       <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\Data\resource-manifest.json;$(MSBuildProjectDirectory)\Data\Resources\**\*.csv;$(MSBuildProjectDirectory)\Data\Resources\**\*.json" />
       <OmniRuntimeDataInput Include="$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.props;$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.targets" />
-      <OmniRuntimeDataExpectedOutput Include="$(OmniRuntimeDataDirectory)\item-catalog.msgpack;$(OmniRuntimeDataDirectory)\item-sources.msgpack;$(OmniRuntimeDataDirectory)\dungeon-sources.msgpack;$(OmniRuntimeDataDirectory)\embedded-index.json" />
+      <OmniRuntimeDataExpectedOutput Include="$(OmniRuntimeDataDirectory)\item-catalog.msgpack;$(OmniRuntimeDataDirectory)\item-sources.msgpack;$(OmniRuntimeDataDirectory)\dungeon-sources.msgpack;$(OmniRuntimeDataDirectory)\quest-turnins.msgpack;$(OmniRuntimeDataDirectory)\embedded-index.json" />
       <FileWrites Include="$(OmniRuntimeDataInputsPath);$(OmniRuntimeDataStamp)" />
     </ItemGroup>
     <MakeDir Directories="$(OmniRuntimeDataDirectory)" />

@@ -147,6 +147,21 @@ internal sealed partial class DungeonChestItemRow
     [Key(5)] public decimal Probability { get; set; }
 }
 
+[MessagePackObject(AllowPrivate = true)]
+internal sealed partial class QuestTurnInData
+{
+    [Key(0)] public QuestTurnInRow[] Items { get; set; } = [];
+}
+
+[MessagePackObject(AllowPrivate = true)]
+internal sealed partial class QuestTurnInRow
+{
+    [Key(0)] public uint ItemID { get; set; }
+    [Key(1)] public uint QuestID { get; set; }
+    [Key(2)] public uint Quantity { get; set; }
+    [Key(3)] public uint IsHQ { get; set; }
+}
+
 internal sealed class GameDataPackageIndex
 {
     public int SchemaVersion { get; set; } = 1;
