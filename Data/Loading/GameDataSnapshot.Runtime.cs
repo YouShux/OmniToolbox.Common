@@ -12,10 +12,12 @@ internal sealed partial class GameDataSnapshot
     private readonly object itemCatalogSync = new();
     private readonly object wikiItemsSync = new();
     private readonly object dungeonSourcesSync = new();
+    private readonly object questTurnInsSync = new();
     private GameDataPackageIndex? runtimeIndex;
     private ItemCatalogData? itemCatalog;
     private WikiItemData? wikiItems;
     private DungeonSourceData? dungeonSources;
+    private QuestTurnInData? questTurnIns;
 
     internal GameDataPackageIndex RuntimeIndex
     {
@@ -33,7 +35,7 @@ internal sealed partial class GameDataSnapshot
                 if (index.SchemaVersion != 1 || index.GeneratorVersion != 1 ||
                     !index.Groups.ContainsKey("Supplemental") || !index.Groups.ContainsKey("Community") ||
                     !index.Packages.ContainsKey("item-catalog") || !index.Packages.ContainsKey("item-sources") ||
-                    !index.Packages.ContainsKey("dungeon-sources"))
+                    !index.Packages.ContainsKey("dungeon-sources") || !index.Packages.ContainsKey("quest-turnins"))
                     throw new InvalidDataException("Unsupported game data runtime index.");
                 runtimeIndex = index;
                 return index;
@@ -126,6 +128,30 @@ internal sealed partial class GameDataSnapshot
                 dungeonSources = GameDataPackageBuilder.BuildDungeonSources(files, cancellationToken);
             }
             return dungeonSources;
+        }
+    }
+
+    internal QuestTurnInData GetQuestTurnIns(CancellationToken cancellationToken = default)
+    {
+        lock (questTurnInsSync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (questTurnIns is not null)
+                return questTurnIns;
+            try
+            {
+                if (RequiresSourceConversion("quest-turnins"))
+                    throw new InvalidOperationException("Selected source data requires a quest turn-in conversion.");
+                questTurnIns = DecodeRuntimePackage<QuestTurnInData>("quest-turnins", cancellationToken);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or MessagePackSerializationException or InvalidOperationException)
+            {
+                questTurnIns = GameDataPackageBuilder.BuildQuestTurnIns(new Dictionary<string, string>
+                {
+                    ["QuestTurnInItems.csv"] = GetSelected("QuestTurnInItems.csv").Content
+                }, cancellationToken);
+            }
+            return questTurnIns;
         }
     }
 

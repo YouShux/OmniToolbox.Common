@@ -156,6 +156,14 @@
       "source": "https://ff14.huijiwiki.com/wiki/义军武器; https://ff14.huijiwiki.com/wiki/幻境武器; https://ff14.huijiwiki.com/wiki/天钢工具; https://ff14.huijiwiki.com/wiki/天上福地云冠群岛",
       "version": "manually maintained; source revision absent",
       "update": "manual source review"
+    },
+    {
+      "name": "QuestTurnInItems.csv",
+      "path": "Resources/Items/QuestTurnInItems.csv",
+      "group": "Collection",
+      "source": "Client EXD Quest/Item/JournalGenre (merged with runtime EXD auto-update)",
+      "version": "schema 1",
+      "update": "tools/game-data/update-quest-turnins.ps1"
     }
   ]
 }

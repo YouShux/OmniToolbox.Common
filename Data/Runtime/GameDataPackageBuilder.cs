@@ -11,6 +11,7 @@ internal static class GameDataPackageBuilder
     internal static readonly string[] WikiInputs = ["WikiItemSources.json"];
     internal static readonly string[] DungeonInputs =
         ["DungeonBoss.csv", "DungeonChest.csv", "DungeonBossDrop.csv", "DungeonBossChest.csv", "DungeonChestItem.csv"];
+    internal static readonly string[] QuestTurnInInputs = ["QuestTurnInItems.csv"];
 
     internal static ItemCatalogData BuildItemCatalog(IReadOnlyDictionary<string, string> files, CancellationToken cancellationToken = default) =>
         BuildItemCatalog(ItemCatalogInputs.ToDictionary(name => name, name => GameDataCSV.Parse(files[name], cancellationToken), StringComparer.Ordinal), cancellationToken);
@@ -60,6 +61,20 @@ internal static class GameDataPackageBuilder
         {
             RowID = csv.GetField<uint>(0), ItemID = csv.GetField<uint>(1), ChestID = csv.GetField<uint>(2),
             Min = csv.GetField<uint>(3), Max = csv.GetField<uint>(4), Probability = csv.GetField<decimal>(5)
+        }, cancellationToken)
+    };
+
+    internal static QuestTurnInData BuildQuestTurnIns(IReadOnlyDictionary<string, string> files, CancellationToken cancellationToken = default) =>
+        BuildQuestTurnIns(QuestTurnInInputs.ToDictionary(name => name, name => GameDataCSV.Parse(files[name], cancellationToken), StringComparer.Ordinal), cancellationToken);
+
+    internal static QuestTurnInData BuildQuestTurnIns(IReadOnlyDictionary<string, GameDataCSV> files, CancellationToken cancellationToken = default) => new()
+    {
+        Items = ReadCSV(files, "QuestTurnInItems.csv", ["ItemId", "QuestId", "Quantity", "IsHq"], csv => new QuestTurnInRow
+        {
+            ItemID = csv.GetField<uint>(0),
+            QuestID = csv.GetField<uint>(1),
+            Quantity = csv.GetField<uint>(2),
+            IsHQ = csv.GetField<uint>(3)
         }, cancellationToken)
     };
 

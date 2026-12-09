@@ -27,9 +27,10 @@ public sealed partial class CollectionSourceService
 
     private static void AddContainerSources
     (
-        IDictionary<uint, HashSet<CollectionSource>> itemRows,
-        IReadOnlyDictionary<uint, Item>              itemsByID,
-        IReadOnlyDictionary<uint, string>?           preparedNames = null,
+        IDictionary<uint, HashSet<CollectionSource>>                     itemRows,
+        IReadOnlyDictionary<uint, Item>                                  itemsByID,
+        IDictionary<uint, HashSet<uint>>                                 containerDropPools,
+        IReadOnlyDictionary<uint, string>?                               preparedNames = null,
         IReadOnlyList<(uint ItemID, uint SourceItemID, uint SourceType)>? preparedRows = null
     )
     {
@@ -65,6 +66,17 @@ public sealed partial class CollectionSourceService
                 {
                     IsIdentityFallback = true
                 });
+
+                if (category == CollectionSourceCategory.Container)
+                {
+                    if (!containerDropPools.TryGetValue(sourceItemID, out var pool))
+                    {
+                        pool = [];
+                        containerDropPools.Add(sourceItemID, pool);
+                    }
+
+                    pool.Add(itemID);
+                }
             }
         }
         catch (Exception)

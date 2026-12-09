@@ -23,6 +23,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> itemSources;
     private readonly FrozenDictionary<uint, uint[]>                          itemSetItemIDs;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             blindBoxDropPools;
+    private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             tooltipContainerDropPools;
     private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> blueMageSources;
     private readonly FrozenDictionary<uint, IReadOnlyList<BlueSpellSource>>  blueSpellRows;
     private readonly FrozenDictionary<uint, uint>                            relicAchievementIds;
@@ -67,6 +68,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         blindBoxDropPools   = wikiSources.BlindBoxDropPools.ToFrozenDictionary(
             pair => pair.Key,
             pair => (IReadOnlyList<uint>)Array.AsReadOnly(pair.Value.Order().ToArray()));
+        var containerDropPools = wikiSources.ContainerDropPools;
         var itemRows = wikiSources.ItemSources;
         var relicAchievements = new Dictionary<uint, uint>();
         AddFishingSources(itemRows, fishingDocument, preparedText, cancellationToken);
@@ -86,7 +88,8 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         AddCurrentMogStationSources(itemRows);
         AddPromotionalUnlockSources(itemRows);
-        AddContainerSources(itemRows, itemsByID, preparedText?.ItemNames, preparedText?.ContainerSourceRows);
+        AddContainerSources(itemRows, itemsByID, containerDropPools, preparedText?.ItemNames, preparedText?.ContainerSourceRows);
+        tooltipContainerDropPools = BuildTooltipContainerDropPools(containerDropPools, itemsByID);
         cancellationToken.ThrowIfCancellationRequested();
         AddCraftingSources(itemRows);
         cancellationToken.ThrowIfCancellationRequested();
@@ -285,6 +288,13 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
             ? itemIds
             : Array.Empty<uint>();
 
+    public IReadOnlyDictionary<uint, IReadOnlyList<uint>> TooltipContainerDropPools => tooltipContainerDropPools;
+
+    public IReadOnlyList<uint> GetTooltipContainerDropPool(uint containerItemID) =>
+        tooltipContainerDropPools.TryGetValue(containerItemID, out var itemIds)
+            ? itemIds
+            : Array.Empty<uint>();
+
     public IReadOnlyList<uint> GetExchangeTargets(uint costItemID) =>
         exchangeTargetsByCostItemID.TryGetValue(costItemID, out var itemIds)
             ? itemIds
@@ -343,6 +353,42 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
                 categoryBuildCancellation.Dispose();
             }
         }
+    }
+
+    private static FrozenDictionary<uint, IReadOnlyList<uint>> BuildTooltipContainerDropPools
+    (
+        Dictionary<uint, HashSet<uint>> containerDropPools,
+        IReadOnlyDictionary<uint, Item> itemsByID
+    )
+    {
+        var result = new Dictionary<uint, IReadOnlyList<uint>>();
+        foreach (var (containerItemID, rawPool) in containerDropPools)
+        {
+            if (containerItemID == 0 || !itemsByID.ContainsKey(containerItemID))
+            {
+                continue;
+            }
+
+            List<uint>? unlockables = null;
+            foreach (var dropItemID in rawPool)
+            {
+                if (itemsByID.TryGetValue(dropItemID, out var dropItem) &&
+                    CollectibleItemActions.IsItemUnlockable(dropItem))
+                {
+                    (unlockables ??= []).Add(dropItemID);
+                }
+            }
+
+            if (unlockables is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            unlockables.Sort();
+            result[containerItemID] = Array.AsReadOnly(unlockables.ToArray());
+        }
+
+        return result.ToFrozenDictionary();
     }
 
     private static JsonDocument ReadDocument(string resourceName)
