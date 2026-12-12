@@ -133,6 +133,27 @@ public static class OmniCommandCatalog
         bool   isTraditional
     ) => canonicalCommand switch
     {
+        "bts" => argument.ToLowerInvariant() switch
+        {
+            "anemos" => isTraditional ? "常風之地" : "常风之地",
+            "pagos" => isTraditional ? "恆冰之地" : "恒冰之地",
+            "pyros" => isTraditional ? "湧火之地" : "涌火之地",
+            "hydatos" => isTraditional ? "豐水之地" : "丰水之地",
+            "gangos" => "甘戈斯",
+            "bozja" => isTraditional ? "南方博茲雅戰線" : "南方博兹雅战线",
+            "zadnor" => isTraditional ? "扎杜諾爾高原" : "扎杜诺尔高原",
+            "phantomvillage" => "幻境村",
+            "southhorn" => isTraditional ? "新月島南部" : "新月岛南部",
+            "northhorn" => isTraditional ? "新月島北部" : "新月岛北部",
+            "firmament" => "天穹街",
+            "diadem" => isTraditional ? "雲冠群島" : "云冠群岛",
+            "island" => isTraditional ? "無名島" : "无名岛",
+            "sinus" => isTraditional ? "憧憬灣" : "憧憬湾",
+            "phaenna" => "法恩娜行星",
+            "oizys" => "俄匊斯行星",
+            "auxesia" => isTraditional ? "奧克塞西亞行星" : "奥克塞西亚行星",
+            _ => argument
+        },
         "FriendListInDuty" => argument.ToLowerInvariant() switch
         {
             "open" => isTraditional ? "打開" : "打开",
