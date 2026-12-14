@@ -295,6 +295,7 @@ public static class OmniCommandCatalog
         new("specialscenario", "自动特殊场景探索", "[区域ID/名称]", "打开场景探索窗口或开始指定区域", "SpecialScenarioExplorer", OmniCommandArguments.Optional),
         new("autohunt", "自动狩猎", "", "打开自动狩猎窗口", "AutoHunt", OmniCommandArguments.None),
         new("autotripletriadcollection", "自动幻卡收集", "", "打开自动幻卡收集窗口", "AutoTripleTriadCollection", OmniCommandArguments.None),
+        new("autobluemage", "自动青魔法", "", "打开自动青魔法窗口", "AutoBlueMage", OmniCommandArguments.None),
         new("autoquest", "自动任务", "[任务ID]", "打开自动任务窗口，或执行指定任务及其前置任务", "AutoQuest", OmniCommandArguments.Optional),
         new("autoduty", "自动副本", "", "打开自动副本窗口", "AutoDuty", OmniCommandArguments.None),
         new("speed", "自动调整移动速度", "<移速倍率>", "临时调整移速，输入移速 ≤0 或切换区域时清除。", null, OmniCommandArguments.Required),
