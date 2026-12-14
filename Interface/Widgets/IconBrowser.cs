@@ -9,7 +9,7 @@ using OmniToolbox.UI;
 using OmniToolbox.UI.Controls;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
-using TreeToolKit;
+using TreeTools.UI;
 using TreeTools.Text;
 using CharaMakeCustomize = Lumina.Excel.Sheets.CharaMakeCustomize;
 using HairMakeType = Lumina.Excel.Sheets.HairMakeType;

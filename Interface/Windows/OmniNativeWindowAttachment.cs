@@ -1,5 +1,5 @@
+using AddonToolkit.BaseTypes;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Core.Primitives;
 using OmenTools.Extensions;
 
 namespace OmniToolbox.UI;
