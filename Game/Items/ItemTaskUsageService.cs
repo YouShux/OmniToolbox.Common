@@ -20,7 +20,52 @@ public enum ItemTaskUsageKind : byte
     IshgardRestoration,
     Collectable,
     CompanyCraft,
-    OtherQuest
+    OtherQuest,
+    MainScenarioQuest,
+    ChroniclesQuest,
+    SideQuest
+}
+
+[Flags]
+public enum ItemTaskUsageKindMask : ushort
+{
+    None               = 0,
+    GrandCompanySupply = 1 << ItemTaskUsageKind.GrandCompanySupply,
+    Leve               = 1 << ItemTaskUsageKind.Leve,
+    ClassQuest         = 1 << ItemTaskUsageKind.ClassQuest,
+    TribalDelivery     = 1 << ItemTaskUsageKind.TribalDelivery,
+    CustomDelivery     = 1 << ItemTaskUsageKind.CustomDelivery,
+    IshgardRestoration = 1 << ItemTaskUsageKind.IshgardRestoration,
+    Collectable        = 1 << ItemTaskUsageKind.Collectable,
+    CompanyCraft       = 1 << ItemTaskUsageKind.CompanyCraft,
+    OtherQuest         = 1 << ItemTaskUsageKind.OtherQuest,
+    MainScenarioQuest  = 1 << ItemTaskUsageKind.MainScenarioQuest,
+    ChroniclesQuest    = 1 << ItemTaskUsageKind.ChroniclesQuest,
+    SideQuest          = 1 << ItemTaskUsageKind.SideQuest,
+    All                = GrandCompanySupply |
+                         Leve |
+                         ClassQuest |
+                         TribalDelivery |
+                         CustomDelivery |
+                         IshgardRestoration |
+                         Collectable |
+                         CompanyCraft |
+                         OtherQuest |
+                         MainScenarioQuest |
+                         ChroniclesQuest |
+                         SideQuest
+}
+
+public static class ItemTaskUsageKindExtensions
+{
+    public static ItemTaskUsageKindMask ToMask(this ItemTaskUsageKind kind) =>
+        (ItemTaskUsageKindMask)(1 << (int)kind);
+
+    public static bool Includes
+    (
+        this ItemTaskUsageKindMask mask,
+        ItemTaskUsageKind          kind
+    ) => (mask & kind.ToMask()) != 0;
 }
 
 public enum ItemTaskUsageStatus : byte
@@ -49,7 +94,8 @@ public readonly record struct ItemTaskUsage
     uint              RelatedQuestID,
     uint              RelatedLeveID,
     uint              RelatedClassJobID,
-    bool              IsRepeatable = false
+    bool              IsRepeatable = false,
+    bool              IsLargeScale = false
 );
 
 /// <summary>
@@ -94,14 +140,26 @@ public static unsafe partial class ItemTaskUsageService
 
         if (usage.Kind == ItemTaskUsageKind.Leve && usage.RelatedLeveID is > 0 and <= ushort.MaxValue)
         {
-            var questManager = QuestManager.Instance();
-            if (questManager != null && questManager->GetLeveQuestById((ushort)usage.RelatedLeveID) != null)
-                return ItemTaskUsageStatus.InProgress;
+            var questManager = DalamudServices.ClientState.IsLoggedIn ? QuestManager.Instance() : null;
+            if (questManager != null)
+            {
+                var leveID = (ushort)usage.RelatedLeveID;
+                if (questManager->GetLeveQuestById(leveID) != null)
+                    return ItemTaskUsageStatus.InProgress;
+
+                if (questManager->IsLevequestComplete(leveID))
+                    return ItemTaskUsageStatus.Completed;
+            }
 
             return ItemTaskUsageStatus.Repeatable;
         }
 
-        if (usage.Kind is ItemTaskUsageKind.ClassQuest or ItemTaskUsageKind.OtherQuest &&
+        if (usage.Kind is ItemTaskUsageKind.MainScenarioQuest or
+            ItemTaskUsageKind.ChroniclesQuest or
+            ItemTaskUsageKind.SideQuest or
+            ItemTaskUsageKind.TribalDelivery or
+            ItemTaskUsageKind.ClassQuest or
+            ItemTaskUsageKind.OtherQuest &&
             usage.RelatedQuestID != 0)
         {
             var questManager = QuestManager.Instance();
@@ -115,15 +173,6 @@ public static unsafe partial class ItemTaskUsageService
                 return ItemTaskUsageStatus.Completed;
 
             return ItemTaskUsageStatus.Available;
-        }
-
-        if (usage.Kind == ItemTaskUsageKind.TribalDelivery && usage.RelatedQuestID != 0)
-        {
-            var questManager = QuestManager.Instance();
-            if (questManager != null && questManager->IsQuestAccepted(usage.RelatedQuestID))
-                return ItemTaskUsageStatus.InProgress;
-
-            return ItemTaskUsageStatus.Repeatable;
         }
 
         return ItemTaskUsageStatus.Repeatable;
@@ -148,15 +197,18 @@ public static unsafe partial class ItemTaskUsageService
         var kindRank = usage.Kind switch
         {
             ItemTaskUsageKind.GrandCompanySupply => 0,
-            ItemTaskUsageKind.ClassQuest         => 1,
-            ItemTaskUsageKind.Leve               => 2,
-            ItemTaskUsageKind.CustomDelivery     => 3,
-            ItemTaskUsageKind.TribalDelivery     => 4,
-            ItemTaskUsageKind.OtherQuest         => 5,
-            ItemTaskUsageKind.IshgardRestoration => 6,
-            ItemTaskUsageKind.Collectable        => 7,
-            ItemTaskUsageKind.CompanyCraft       => 8,
-            _                                    => 9
+            ItemTaskUsageKind.MainScenarioQuest  => 1,
+            ItemTaskUsageKind.ClassQuest         => 2,
+            ItemTaskUsageKind.Leve               => 3,
+            ItemTaskUsageKind.CustomDelivery     => 4,
+            ItemTaskUsageKind.TribalDelivery     => 5,
+            ItemTaskUsageKind.ChroniclesQuest    => 6,
+            ItemTaskUsageKind.SideQuest          => 7,
+            ItemTaskUsageKind.OtherQuest         => 8,
+            ItemTaskUsageKind.IshgardRestoration => 9,
+            ItemTaskUsageKind.Collectable        => 10,
+            ItemTaskUsageKind.CompanyCraft       => 11,
+            _                                    => 12
         };
 
         return statusRank * 20 + kindRank;
@@ -203,15 +255,19 @@ public static unsafe partial class ItemTaskUsageService
 
     public static uint GetCategoryIconID(ItemTaskUsageKind kind) => kind switch
     {
-        ItemTaskUsageKind.GrandCompanySupply => ICON_GC_SUPPLY,
-        ItemTaskUsageKind.Leve               => ICON_LEVE,
-        ItemTaskUsageKind.ClassQuest         => ICON_CLASS_QUEST,
+        ItemTaskUsageKind.MainScenarioQuest  => ICON_MAIN_SCENARIO,
+        ItemTaskUsageKind.ChroniclesQuest    => ICON_CHRONICLES,
+        ItemTaskUsageKind.SideQuest          => ICON_SIDE_QUEST,
         ItemTaskUsageKind.TribalDelivery     => ICON_TRIBAL,
+        ItemTaskUsageKind.ClassQuest         => ICON_CLASS_QUEST,
+        ItemTaskUsageKind.OtherQuest         => ICON_OTHER_QUEST,
+        ItemTaskUsageKind.Leve               => ICON_LEVE,
+        ItemTaskUsageKind.GrandCompanySupply => ICON_GC_SUPPLY,
         ItemTaskUsageKind.CustomDelivery     => ICON_CUSTOM_DELIVERY,
         ItemTaskUsageKind.IshgardRestoration => ICON_ISHGARD,
         ItemTaskUsageKind.Collectable        => ICON_COLLECTABLE,
         ItemTaskUsageKind.CompanyCraft       => ICON_COMPANY_CRAFT,
-        _                                    => ICON_QUEST
+        _                                    => ICON_OTHER_QUEST
     };
 
     private static void EnsureBuilt()
@@ -285,6 +341,7 @@ public static unsafe partial class ItemTaskUsageService
         if (!LuminaGetter.TryGet<CraftLeve>(out var sheet))
             return;
 
+        var totalsByItem = new Dictionary<uint, int>(4);
         foreach (var row in sheet)
         {
             if (!row.Leve.IsValid)
@@ -298,8 +355,10 @@ public static unsafe partial class ItemTaskUsageService
             var (jobID, jobName, jobIcon) = ResolveJobFromCategory(leve.ClassJobCategory.ValueNullable);
             var place = leve.PlaceNameIssued.ValueNullable?.Name.ExtractText().Trim() ?? string.Empty;
             var rounds = (byte)Math.Clamp(row.Repeats + 1, 1, 9);
+            var isLargeScale = leve.AllowanceCost > 1;
             var count = Math.Min(row.Item.Count, row.ItemCount.Count);
 
+            totalsByItem.Clear();
             for (var index = 0; index < count; index++)
             {
                 var itemID = row.Item[index].RowId;
@@ -307,6 +366,11 @@ public static unsafe partial class ItemTaskUsageService
                 if (itemID == 0 || qty == 0)
                     continue;
 
+                totalsByItem[itemID] = totalsByItem.GetValueOrDefault(itemID) + qty;
+            }
+
+            foreach (var (itemID, totalQty) in totalsByItem)
+            {
                 AddUsage(map, dedup, itemID, new(
                     ItemTaskUsageKind.Leve,
                     leve.RowId,
@@ -315,14 +379,15 @@ public static unsafe partial class ItemTaskUsageService
                     jobIcon,
                     ICON_LEVE,
                     leve.ClassJobLevel,
-                    qty,
+                    totalQty,
                     rounds,
                     false,
                     0,
                     place,
                     0,
                     leve.RowId,
-                    jobID));
+                    jobID,
+                    IsLargeScale: isLargeScale));
             }
         }
     }
@@ -557,6 +622,9 @@ public static unsafe partial class ItemTaskUsageService
             questBySupplyID.TryGetValue(collection.RowId, out var quest);
             var questName = quest.RowId != 0 ? StripQuestPrefix(quest.Name.ExtractText()) : string.Empty;
             var questLevel = quest.RowId != 0 && quest.ClassJobLevel.Count > 0 ? quest.ClassJobLevel[0] : (ushort)0;
+            var kind = quest.RowId != 0 ? ResolveQuestUsageKind(quest) : ItemTaskUsageKind.TribalDelivery;
+            var catIcon = quest.RowId != 0 ? ResolveQuestCategoryIcon(quest, kind) : ICON_TRIBAL;
+            var isRepeatable = quest.RowId == 0 || quest.IsRepeatable;
 
             foreach (var subrow in collection)
             {
@@ -571,12 +639,12 @@ public static unsafe partial class ItemTaskUsageService
                     continue;
 
                 AddUsage(map, dedup, itemID, new(
-                    ItemTaskUsageKind.TribalDelivery,
+                    kind,
                     quest.RowId != 0 ? quest.RowId : collection.RowId,
                     displayName,
                     jobName,
                     jobIcon,
-                    ICON_TRIBAL,
+                    catIcon,
                     questLevel,
                     subrow.AmountRequired,
                     0,
@@ -585,7 +653,8 @@ public static unsafe partial class ItemTaskUsageService
                     npcName,
                     quest.RowId,
                     0,
-                    jobID));
+                    jobID,
+                    isRepeatable));
             }
         }
     }
@@ -913,12 +982,12 @@ public static unsafe partial class ItemTaskUsageService
 
                     var isHQ = index < row.IsHQ.Count && row.IsHQ[index];
                     AddUsage(map, dedup, itemID, new(
-                        ItemTaskUsageKind.OtherQuest,
+                        ItemTaskUsageKind.SideQuest,
                         40_000_000u + row.RowId,
                         sandName,
                         string.Empty,
                         0,
-                        ICON_QUEST,
+                        ICON_SIDE_QUEST,
                         60,
                         qty,
                         0,
@@ -1023,22 +1092,13 @@ public static unsafe partial class ItemTaskUsageService
 
         var genre = quest.JournalGenre.ValueNullable;
         var genreName = genre?.Name.ExtractText().Trim() ?? string.Empty;
-        var categoryID = genre?.JournalCategory.RowId ?? 0;
-        var kind = categoryID switch
-        {
-            >= 86 and <= 95 => ItemTaskUsageKind.ClassQuest,
-            >= 32 and <= 53 => ItemTaskUsageKind.TribalDelivery,
-            _               => ItemTaskUsageKind.OtherQuest
-        };
+        var kind = ResolveQuestUsageKind(quest);
 
         var (jobID, jobName, jobIcon) = ResolveJobFromCategory(quest.ClassJobCategory0.ValueNullable);
         if (jobID == 0 && quest.ClassJobRequired.RowId != 0)
             (jobID, jobName, jobIcon) = (quest.ClassJobRequired.RowId, ResolveClassJob(quest.ClassJobRequired.RowId).Name, ResolveClassJob(quest.ClassJobRequired.RowId).IconID);
 
-        var eventIcons = quest.EventIconType.ValueNullable;
-        var catIcon = eventIcons is { MapIconAvailable: > 0 } iconType
-            ? iconType.MapIconAvailable + (iconType.IconRange > 1 ? 1u : 0u)
-            : GetCategoryIconID(kind);
+        var catIcon = ResolveQuestCategoryIcon(quest, kind);
         var level = quest.ClassJobLevel.Count > 0 ? quest.ClassJobLevel[0] : (ushort)0;
 
         AddUsage(map, dedup, itemID, new(
@@ -1136,6 +1196,38 @@ public static unsafe partial class ItemTaskUsageService
         return (0, catName, 0);
     }
 
+    private static ItemTaskUsageKind ResolveQuestUsageKind(Quest quest)
+    {
+        var sectionID = quest.JournalGenre.ValueNullable?.JournalCategory.ValueNullable?.JournalSection.RowId;
+        return sectionID switch
+        {
+            0 or 1 => ItemTaskUsageKind.MainScenarioQuest,
+            2      => ItemTaskUsageKind.ChroniclesQuest,
+            3      => ItemTaskUsageKind.SideQuest,
+            4 or 5 => ItemTaskUsageKind.TribalDelivery,
+            6      => ItemTaskUsageKind.ClassQuest,
+            8      => ItemTaskUsageKind.Leve,
+            _      => ItemTaskUsageKind.OtherQuest
+        };
+    }
+
+    private static uint ResolveQuestCategoryIcon
+    (
+        Quest             quest,
+        ItemTaskUsageKind kind
+    )
+    {
+        if (quest.EventIconType.ValueNullable is { MapIconAvailable: > 0 } iconType)
+        {
+            if (iconType.IconRange > 2 && quest.IsRepeatable)
+                return iconType.MapIconAvailable + 2u;
+
+            return iconType.MapIconAvailable + (iconType.IconRange > 1 ? 1u : 0u);
+        }
+
+        return GetCategoryIconID(kind);
+    }
+
     private static string GetJournalCategoryName(uint categoryID) =>
         LuminaGetter.TryGetRow<JournalCategory>(categoryID, out var row)
             ? row.Name.ExtractText().Trim()
@@ -1171,23 +1263,29 @@ public static unsafe partial class ItemTaskUsageService
 
     private const uint SEASONAL_JOURNAL_CATEGORY_ID = 97;
 
-    private const uint ICON_GC_SUPPLY = 61812;
+    private const uint ICON_MAIN_SCENARIO = 71001;
+
+    private const uint ICON_CHRONICLES = 71141;
+
+    private const uint ICON_SIDE_QUEST = 71021;
+
+    private const uint ICON_TRIBAL = 71022;
+
+    private const uint ICON_CLASS_QUEST = 62522;
+
+    private const uint ICON_OTHER_QUEST = 61435;
 
     private const uint ICON_LEVE = 71041;
 
-    private const uint ICON_CLASS_QUEST = 71081;
+    private const uint ICON_GC_SUPPLY = 61812;
 
-    private const uint ICON_TRIBAL = 61814;
+    private const uint ICON_CUSTOM_DELIVERY = 61827;
 
-    private const uint ICON_CUSTOM_DELIVERY = 71121;
+    private const uint ICON_ISHGARD = 65073;
 
-    private const uint ICON_ISHGARD = 61815;
-
-    private const uint ICON_COLLECTABLE = 65073;
+    private const uint ICON_COLLECTABLE = 65110;
 
     private const uint ICON_COMPANY_CRAFT = 61821;
-
-    private const uint ICON_QUEST = 71021;
 
     #endregion
 }

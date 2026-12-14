@@ -5,12 +5,21 @@ namespace OmniToolbox.Items;
 
 public static class ItemTaskUsageFormatter
 {
+    public static string GetKindLabel(in ItemTaskUsage usage) =>
+        usage.Kind == ItemTaskUsageKind.Leve && usage.IsLargeScale
+            ? OmniLoc.Get("ItemInfo.TaskUsage.Kind.LargeScaleLeve")
+            : GetKindLabel(usage.Kind);
+
     public static string GetKindLabel(ItemTaskUsageKind kind) => OmniLoc.Get(kind switch
     {
-        ItemTaskUsageKind.GrandCompanySupply => "ItemInfo.TaskUsage.Kind.GrandCompanySupply",
-        ItemTaskUsageKind.Leve               => "ItemInfo.TaskUsage.Kind.Leve",
-        ItemTaskUsageKind.ClassQuest         => "ItemInfo.TaskUsage.Kind.ClassQuest",
+        ItemTaskUsageKind.MainScenarioQuest  => "ItemInfo.TaskUsage.Kind.MainScenarioQuest",
+        ItemTaskUsageKind.ChroniclesQuest    => "ItemInfo.TaskUsage.Kind.ChroniclesQuest",
+        ItemTaskUsageKind.SideQuest          => "ItemInfo.TaskUsage.Kind.SideQuest",
         ItemTaskUsageKind.TribalDelivery     => "ItemInfo.TaskUsage.Kind.TribalDelivery",
+        ItemTaskUsageKind.ClassQuest         => "ItemInfo.TaskUsage.Kind.ClassQuest",
+        ItemTaskUsageKind.OtherQuest         => "ItemInfo.TaskUsage.Kind.OtherQuest",
+        ItemTaskUsageKind.Leve               => "ItemInfo.TaskUsage.Kind.Leve",
+        ItemTaskUsageKind.GrandCompanySupply => "ItemInfo.TaskUsage.Kind.GrandCompanySupply",
         ItemTaskUsageKind.CustomDelivery     => "ItemInfo.TaskUsage.Kind.CustomDelivery",
         ItemTaskUsageKind.IshgardRestoration => "ItemInfo.TaskUsage.Kind.IshgardRestoration",
         ItemTaskUsageKind.Collectable        => "ItemInfo.TaskUsage.Kind.Collectable",
@@ -73,7 +82,7 @@ public static class ItemTaskUsageFormatter
             return sb.ToString();
         }
 
-        sb.Append(GetKindLabel(usage.Kind));
+        sb.Append(GetKindLabel(usage));
         switch (usage.Kind)
         {
             case ItemTaskUsageKind.GrandCompanySupply:
@@ -111,6 +120,9 @@ public static class ItemTaskUsageFormatter
                 }
                 break;
 
+            case ItemTaskUsageKind.MainScenarioQuest:
+            case ItemTaskUsageKind.ChroniclesQuest:
+            case ItemTaskUsageKind.SideQuest:
             case ItemTaskUsageKind.ClassQuest:
             case ItemTaskUsageKind.OtherQuest:
             case ItemTaskUsageKind.TribalDelivery:
@@ -151,29 +163,45 @@ public static class ItemTaskUsageFormatter
         }
 
         if (status == ItemTaskUsageStatus.Completed)
+        {
+            if (sb.Length > 0 && sb[^1] is not ('」' or ')'))
+                sb.Append(' ');
             sb.Append('(').Append(GetStatusLabel(ItemTaskUsageStatus.Completed)).Append(')');
+        }
 
         return sb.ToString();
     }
 
     /// <summary>
-    /// 供 Tooltip / 悬浮窗使用：优先返回未完成/可重复用途；若该物品的所有任务用途均已完成，则兜底返回已完成条目（灰显），避免与物品信息窗口脱节。
+    /// 供 Tooltip / 悬浮窗使用：优先返回未完成/可重复用途与已完成的理符用途（降权灰显）；若全部一次性任务均已完成，则兜底返回已完成条目，避免与物品信息窗口脱节。
     /// </summary>
-    public static List<(ItemTaskUsage Usage, ItemTaskUsageStatus Status)> CollectTooltipUsages(uint itemID)
+    public static List<(ItemTaskUsage Usage, ItemTaskUsageStatus Status)> CollectTooltipUsages
+    (
+        uint                  itemID,
+        ItemTaskUsageKindMask allowedKinds = ItemTaskUsageKindMask.All
+    )
     {
-        var active = CollectSortedUsages(itemID, excludeCompleted: true);
+        if (allowedKinds == ItemTaskUsageKindMask.None)
+            return [];
+
+        var active = CollectSortedUsages(itemID, excludeCompleted: true, allowedKinds, keepCompletedLeves: true);
         if (active.Count > 0)
             return active;
 
-        return CollectSortedUsages(itemID, excludeCompleted: false);
+        return CollectSortedUsages(itemID, excludeCompleted: false, allowedKinds);
     }
 
     public static List<(ItemTaskUsage Usage, ItemTaskUsageStatus Status)> CollectSortedUsages
     (
-        uint itemID,
-        bool excludeCompleted
+        uint                  itemID,
+        bool                  excludeCompleted,
+        ItemTaskUsageKindMask allowedKinds = ItemTaskUsageKindMask.All,
+        bool                  keepCompletedLeves = false
     )
     {
+        if (allowedKinds == ItemTaskUsageKindMask.None)
+            return [];
+
         var raw = ItemTaskUsageService.GetUsages(itemID);
         if (raw.Count == 0)
             return [];
@@ -182,9 +210,16 @@ public static class ItemTaskUsageFormatter
         for (var index = 0; index < raw.Count; index++)
         {
             var usage = raw[index];
-            var status = ItemTaskUsageService.GetLiveStatus(itemID, usage);
-            if (excludeCompleted && status == ItemTaskUsageStatus.Completed)
+            if (!allowedKinds.Includes(usage.Kind))
                 continue;
+
+            var status = ItemTaskUsageService.GetLiveStatus(itemID, usage);
+            if (excludeCompleted &&
+                status == ItemTaskUsageStatus.Completed &&
+                (!keepCompletedLeves || usage.Kind != ItemTaskUsageKind.Leve))
+            {
+                continue;
+            }
 
             result.Add((usage, status));
         }
