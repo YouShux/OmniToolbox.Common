@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Text.Json;
 using System.Threading;
@@ -18,23 +20,26 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private static readonly FrozenSet<CollectionSourceCategory> EmptyCategories =
         Array.Empty<CollectionSourceCategory>().ToFrozenSet();
     private static readonly FrozenSet<uint>                     EmptyItemIDs    = Array.Empty<uint>().ToFrozenSet();
+    private static readonly ConcurrentDictionary<uint, FrozenSet<CollectionSourceCategory>> CategorySetsByMask = new();
 
     private readonly FrozenSet<uint>                                         unobtainableItemIds;
-    private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> itemSources;
+    private readonly CollectionSource[]                                      sourcePool;
+    private readonly int[]                                                   itemSourceIndices;
+    private readonly FrozenDictionary<uint, ulong>                           itemSourceRanges;
     private readonly FrozenDictionary<uint, uint[]>                          itemSetItemIDs;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             blindBoxDropPools;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             tooltipContainerDropPools;
     private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> blueMageSources;
     private readonly FrozenDictionary<uint, IReadOnlyList<BlueSpellSource>>  blueSpellRows;
     private readonly FrozenDictionary<uint, uint>                            relicAchievementIds;
-    private readonly FrozenDictionary<uint, CollectionSourceCategory[]>      categorySeeds;
-    private readonly Dictionary<uint, HashSet<uint>>                         wikiShopDependencies;
+    private FrozenDictionary<uint, uint>?                                    categorySeeds;
+    private Dictionary<uint, HashSet<uint>>?                                 wikiShopDependencies;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             exchangeTargetsByCostItemID;
     private FrozenSet<uint>                                                  openingStageRestrictedItemIds;
-    private readonly uint[]                                                  itemIds;
+    private uint[]?                                                          itemIds;
     private readonly CancellationTokenSource                                 categoryBuildCancellation;
     private readonly Task                                                    exchangeCategoryTask;
-    private FrozenDictionary<uint, FrozenSet<CollectionSourceCategory>>      itemCategories;
+    private FrozenDictionary<uint, uint>                                     itemCategoryMasks;
     private FrozenSet<uint>                                                  purchasableItemIds            = EmptyItemIDs;
     private long                                                             revision;
     private readonly object                                                  disposalLock                  = new();
@@ -148,10 +153,8 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         wikiShopDependencies          = shopDependencies;
         exchangeTargetsByCostItemID   = BuildExchangeTargetsByCostItemID(wikiShopDependencies);
         openingStageRestrictedItemIds = ExpandOpeningStageRestrictedItems(restrictedItems, wikiShopDependencies);
-        categorySeeds                 = categories.ToFrozenDictionary(
-            pair => pair.Key,
-            pair => pair.Value.Order().ToArray());
-        itemCategories                = ResolveCategories(categories, wikiShopDependencies, cancellationToken);
+        categorySeeds                 = categories.ToFrozenDictionary();
+        itemCategoryMasks             = ResolveCategories(categories, wikiShopDependencies, cancellationToken);
         itemIds                       = itemsByID.Keys.Order().ToArray();
 
         var blueSpellDetails = new Dictionary<uint, List<BlueSpellSource>>();
@@ -184,7 +187,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         });
 
         AddSupplementalSourceLocations(itemRows);
-        itemSources         = Freeze(itemRows);
+        (sourcePool, itemSourceIndices, itemSourceRanges) = FreezePooled(itemRows);
         blueMageSources     = BuildBlueMageSources(blueSpellDetails);
         blueSpellRows       = blueSpellDetails.ToFrozenDictionary(
             pair => pair.Key,
@@ -278,8 +281,16 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
 
     public bool IsExchangeIndexBuilding => !exchangeCategoryTask.IsCompleted;
 
-    public IReadOnlyList<CollectionSource> GetItemSources(uint itemID) =>
-        itemSources.GetValueOrDefault(itemID, EmptySources);
+    public IReadOnlyList<CollectionSource> GetItemSources(uint itemID)
+    {
+        if (!itemSourceRanges.TryGetValue(itemID, out var packed))
+            return EmptySources;
+        var count = (int)(packed & 0xFF_FFFFu);
+        if (count == 0)
+            return EmptySources;
+        var offset = (int)(packed >> 24);
+        return new CollectionSourceSlice(sourcePool, itemSourceIndices, offset, count);
+    }
 
     public IReadOnlyDictionary<uint, IReadOnlyList<uint>> BlindBoxDropPools => blindBoxDropPools;
 
@@ -307,7 +318,9 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         blueSpellRows.GetValueOrDefault(actionID, []);
 
     public IReadOnlySet<CollectionSourceCategory> GetItemCategories(uint itemID) =>
-        Volatile.Read(ref itemCategories).GetValueOrDefault(itemID, EmptyCategories);
+        Volatile.Read(ref itemCategoryMasks).TryGetValue(itemID, out var mask) && mask != 0
+            ? CategorySetsByMask.GetOrAdd(mask, BuildCategorySet)
+            : EmptyCategories;
 
     public bool IsOpeningStageRestricted(uint itemID) =>
         Volatile.Read(ref openingStageRestrictedItemIds).Contains(itemID);

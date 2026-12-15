@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 using Dalamud.Game.Text.Evaluator;
@@ -482,6 +483,97 @@ public sealed partial class CollectionSourceService
             }
             return hash;
         }
+    }
+
+    private static (CollectionSource[] Pool, int[] Indices, FrozenDictionary<uint, ulong> Ranges) FreezePooled
+    (
+        IDictionary<uint, HashSet<CollectionSource>> source
+    )
+    {
+        var totalEdges = 0;
+        foreach (var set in source.Values)
+            totalEdges += set.Count;
+
+        var strings = new Dictionary<string, string>(StringComparer.Ordinal);
+        var pool = new List<CollectionSource>(Math.Min(totalEdges, 32_768));
+        var poolBySource = new Dictionary<CollectionSource, int>(Math.Min(totalEdges, 32_768));
+        var indices = new int[totalEdges];
+        var ranges = new Dictionary<uint, ulong>(source.Count);
+        var edgeOffset = 0;
+
+        foreach (var (itemID, values) in source)
+        {
+            if (values.Count == 0)
+                continue;
+
+            var ordered = values.Count <= 1
+                ? (IEnumerable<CollectionSource>)values
+                : values.OrderBy(static value => new SourceSortKey(value.Category, value.Description, value.SourceID, value.Detail));
+            var start = edgeOffset;
+            foreach (var raw in ordered)
+            {
+                var compacted = new CollectionSource(
+                    raw.Category,
+                    raw.SourceID,
+                    InternString(strings, raw.Description),
+                    InternString(strings, raw.Detail),
+                    raw.Location)
+                {
+                    MapTerritoryID = raw.MapTerritoryID,
+                    TargetItemID   = raw.TargetItemID
+                };
+                if (!poolBySource.TryGetValue(compacted, out var poolIndex))
+                {
+                    poolIndex = pool.Count;
+                    pool.Add(compacted);
+                    poolBySource.Add(compacted, poolIndex);
+                }
+                indices[edgeOffset++] = poolIndex;
+            }
+            var count = edgeOffset - start;
+            ranges.Add(itemID, ((ulong)(uint)start << 24) | (uint)count);
+        }
+
+        return (pool.ToArray(), indices, ranges.ToFrozenDictionary());
+    }
+
+    private static string InternString(Dictionary<string, string> table, string value)
+    {
+        if (value.Length == 0)
+            return string.Empty;
+        if (table.TryGetValue(value, out var existing))
+            return existing;
+        table.Add(value, value);
+        return value;
+    }
+
+    private sealed class CollectionSourceSlice
+    (
+        CollectionSource[] pool,
+        int[]              indices,
+        int                offset,
+        int                count
+    ) : IReadOnlyList<CollectionSource>
+    {
+        public int Count => count;
+
+        public CollectionSource this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)count)
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                return pool[indices[offset + index]];
+            }
+        }
+
+        public IEnumerator<CollectionSource> GetEnumerator()
+        {
+            for (var index = 0; index < count; index++)
+                yield return pool[indices[offset + index]];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     private static FrozenDictionary<uint, IReadOnlyList<CollectionSource>> Freeze

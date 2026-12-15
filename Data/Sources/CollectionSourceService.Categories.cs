@@ -66,14 +66,22 @@ public sealed partial class CollectionSourceService
                 return;
             }
 
-            var categories = CreateCategoryMap();
-            PropagateCategories(categories, wikiShopDependencies, buildCancellationToken);
+            var seeds = categorySeeds;
+            var shopDeps = wikiShopDependencies;
+            var allItemIds = itemIds;
+            if (seeds is null || shopDeps is null || allItemIds is null)
+            {
+                return;
+            }
+
+            var categories = CreateCategoryMap(seeds);
+            PropagateCategories(categories, shopDeps, buildCancellationToken);
             var dependencies = new Dictionary<uint, HashSet<uint>>();
             var purchasableItems = new HashSet<uint>();
-            for (var index = 0; index < itemIds.Length; index++)
+            for (var index = 0; index < allItemIds.Length; index++)
             {
                 buildCancellationToken.ThrowIfCancellationRequested();
-                var costItemID = itemIds[index];
+                var costItemID = allItemIds[index];
                 var result = ItemSourceInfo.QueryExchangeItems(costItemID);
                 if (result is { State: ItemSourceQueryState.Ready, Data: { } data })
                 {
@@ -101,7 +109,7 @@ public sealed partial class CollectionSourceService
             }
 
             Volatile.Write(ref purchasableItemIds, purchasableItems.ToFrozenSet());
-            Volatile.Write(ref itemCategories, ResolveCategories(categories, dependencies, buildCancellationToken));
+            Volatile.Write(ref itemCategoryMasks, ResolveCategories(categories, dependencies, buildCancellationToken));
             Volatile.Write(
                 ref openingStageRestrictedItemIds,
                 ExpandOpeningStageRestrictedItems(
@@ -118,6 +126,12 @@ public sealed partial class CollectionSourceService
         catch (Exception)
         {
         }
+        finally
+        {
+            categorySeeds        = null;
+            wikiShopDependencies = null;
+            itemIds              = null;
+        }
     }
 
     private static bool HasStandaloneGilPrice(uint itemID) => ItemSourceInfo.Query(itemID) is { State: ItemSourceQueryState.Ready, Data: { } data } &&
@@ -125,22 +139,34 @@ public sealed partial class CollectionSourceService
                    npc.CostInfos.Any(cost => cost.ItemID == 1) &&
                    npc.CostInfos.All(cost => cost.ItemID == 1));
 
-    private Dictionary<uint, HashSet<CollectionSourceCategory>> CreateCategoryMap()
+    private static Dictionary<uint, uint> CreateCategoryMap(FrozenDictionary<uint, uint> seeds)
     {
-        var categories = new Dictionary<uint, HashSet<CollectionSourceCategory>>(categorySeeds.Count);
-        foreach (var (itemId, sourceCategories) in categorySeeds)
+        var categories = new Dictionary<uint, uint>(seeds.Count);
+        foreach (var (itemId, mask) in seeds)
         {
-            categories.Add(itemId, sourceCategories.ToHashSet());
+            categories.Add(itemId, mask);
         }
 
         return categories;
     }
 
-    private FrozenDictionary<uint, FrozenSet<CollectionSourceCategory>> ResolveCategories
+    private static FrozenSet<CollectionSourceCategory> BuildCategorySet(uint mask)
+    {
+        var list = new List<CollectionSourceCategory>(System.Numerics.BitOperations.PopCount(mask));
+        while (mask != 0)
+        {
+            var bit = System.Numerics.BitOperations.TrailingZeroCount(mask);
+            list.Add((CollectionSourceCategory)bit);
+            mask &= mask - 1;
+        }
+        return list.ToFrozenSet();
+    }
+
+    private FrozenDictionary<uint, uint> ResolveCategories
     (
-        Dictionary<uint, HashSet<CollectionSourceCategory>> categories,
-        IReadOnlyDictionary<uint, HashSet<uint>>            dependencies,
-        CancellationToken                                   cancellationToken = default
+        Dictionary<uint, uint>                   categories,
+        IReadOnlyDictionary<uint, HashSet<uint>> dependencies,
+        CancellationToken                        cancellationToken = default
     )
     {
         PropagateCategories(categories, dependencies, cancellationToken);
@@ -149,56 +175,49 @@ public sealed partial class CollectionSourceService
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var memberItemID in memberItemIDs)
             {
-                if (categories.TryGetValue(memberItemID, out var memberCategories))
+                if (categories.TryGetValue(memberItemID, out var memberMask) && memberMask != 0)
                 {
-                    foreach (var category in memberCategories)
-                    {
-                        AddCategory(categories, setItemID, category);
-                    }
+                    categories[setItemID] = categories.GetValueOrDefault(setItemID) | memberMask;
                 }
             }
         }
 
         return categories
-            .Where(pair => pair.Value.Count != 0)
-            .ToFrozenDictionary(pair => pair.Key, pair => pair.Value.ToFrozenSet());
+            .Where(static pair => pair.Value != 0)
+            .ToFrozenDictionary(static pair => pair.Key, static pair => pair.Value);
     }
 
     private static void PropagateCategories
     (
-        Dictionary<uint, HashSet<CollectionSourceCategory>> categories,
-        IReadOnlyDictionary<uint, HashSet<uint>>            dependencies,
-        CancellationToken                                   cancellationToken = default
+        Dictionary<uint, uint>                   categories,
+        IReadOnlyDictionary<uint, HashSet<uint>> dependencies,
+        CancellationToken                        cancellationToken = default
     )
     {
+        const uint NON_PROPAGATED_MASK =
+            (1u << (int)CollectionSourceCategory.Shop) |
+            (1u << (int)CollectionSourceCategory.Container);
+
         for (var depth = 0; depth < 10; depth++)
         {
             var changed = false;
             foreach (var (itemId, sourceItemIds) in dependencies)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!categories.TryGetValue(itemId, out var itemCategorySet))
-                {
-                    itemCategorySet = [];
-                    categories.Add(itemId, itemCategorySet);
-                }
-
+                var currentMask = categories.GetValueOrDefault(itemId);
+                var updatedMask = currentMask;
                 foreach (var sourceItemID in sourceItemIds)
                 {
-                    if (!categories.TryGetValue(sourceItemID, out var sourceCategorySet))
+                    if (categories.TryGetValue(sourceItemID, out var sourceMask))
                     {
-                        continue;
+                        updatedMask |= sourceMask & ~NON_PROPAGATED_MASK;
                     }
+                }
 
-                    foreach (var category in sourceCategorySet)
-                    {
-                        if (category is CollectionSourceCategory.Shop or CollectionSourceCategory.Container)
-                        {
-                            continue;
-                        }
-
-                        changed |= itemCategorySet.Add(category);
-                    }
+                if (updatedMask != currentMask)
+                {
+                    categories[itemId] = updatedMask;
+                    changed = true;
                 }
             }
 
@@ -250,7 +269,7 @@ public sealed partial class CollectionSourceService
     }
 
     private static (
-        Dictionary<uint, HashSet<CollectionSourceCategory>> Categories,
+        Dictionary<uint, uint> Categories,
         Dictionary<uint, HashSet<uint>> ShopDependencies,
         HashSet<uint> RestrictedItems,
         List<uint> GilShopItemIDs) BuildCategorySeeds
@@ -261,7 +280,7 @@ public sealed partial class CollectionSourceService
         CancellationToken                                   cancellationToken
     )
     {
-        var categories = new Dictionary<uint, HashSet<CollectionSourceCategory>>(itemRows.Count);
+        var categories = new Dictionary<uint, uint>(itemRows.Count);
         var dependencies = new Dictionary<uint, HashSet<uint>>();
         var restrictedItems = new HashSet<uint>();
         var gilShopItemIDs = new List<uint>();
@@ -336,8 +355,8 @@ public sealed partial class CollectionSourceService
 
     private static void AddCurrencyCategories
     (
-        IDictionary<uint, HashSet<CollectionSourceCategory>> categories,
-        IEnumerable<Item>                                    items
+        Dictionary<uint, uint> categories,
+        IEnumerable<Item>      items
     )
     {
         for (var index = 0; index < FixedCurrencyCategories.Length; index++)
@@ -412,18 +431,12 @@ public sealed partial class CollectionSourceService
 
     private static void AddCategory
     (
-        IDictionary<uint, HashSet<CollectionSourceCategory>> categories,
-        uint                                                 itemID,
-        CollectionSourceCategory                             category
+        Dictionary<uint, uint>   categories,
+        uint                     itemID,
+        CollectionSourceCategory category
     )
     {
-        if (!categories.TryGetValue(itemID, out var values))
-        {
-            values = [];
-            categories.Add(itemID, values);
-        }
-
-        values.Add(category);
+        categories[itemID] = categories.GetValueOrDefault(itemID) | (1u << (int)category);
     }
 
     private static void AddDependency

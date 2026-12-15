@@ -99,7 +99,7 @@ public readonly record struct ItemTaskUsage
 );
 
 /// <summary>
-/// 物品任务与交付用途索引服务：合并 TreeTools 预构建任务表（quest-turnins.msgpack）与运行时本地 EXD 强类型交付表/自动兜底扫描，
+/// 物品任务与交付用途索引服务：合并 TreeTools 预构建任务表（quest-turnins.bin）与运行时本地 EXD 强类型交付表/自动兜底扫描，
 /// 并实时结合客户端状态判定今日筹备、进行中、未完成、可重复与已完成。
 /// </summary>
 public static unsafe partial class ItemTaskUsageService

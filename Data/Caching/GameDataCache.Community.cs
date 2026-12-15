@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using CsvHelper;
 using OmenTools.OmenService;
 using TreeTools.IO;
 
@@ -53,7 +52,7 @@ internal sealed partial class GameDataCache
                 }
             }
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or CsvHelperException or
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
                                            KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
         {
         }
@@ -115,7 +114,7 @@ internal sealed partial class GameDataCache
             snapshot.GameVersion = gameVersion;
             snapshot.CheckedAt = now;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidDataException or JsonException or CsvHelperException or
+        catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidDataException or JsonException or
                                            KeyNotFoundException or InvalidOperationException or FormatException or OverflowException or DecoderFallbackException ||
                                            exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {

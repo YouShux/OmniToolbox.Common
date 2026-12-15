@@ -143,6 +143,7 @@ internal sealed partial class GameDataSnapshot : IDisposable
                         validated.Remove(input);
                 inputs.Remove(name);
             }
+            ReleaseRuntimeData();
         }
     }
 
@@ -181,9 +182,12 @@ internal sealed partial class GameDataSnapshot : IDisposable
             validatedEquipment.Clear();
             sourceFallbacks.Clear();
             runtimePackages.Clear();
+            installedRuntimeKinds.Clear();
+            runtimePackageLoader = null;
             itemCatalog = null;
             wikiItems = null;
             dungeonSources = null;
+            questTurnIns = null;
             runtimeIndex = null;
         }
     }

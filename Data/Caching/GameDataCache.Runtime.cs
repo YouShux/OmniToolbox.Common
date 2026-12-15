@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using MessagePack;
 using TreeTools.IO;
 
 namespace OmniToolbox.Data;
@@ -59,6 +58,7 @@ internal sealed partial class GameDataCache
                 });
             }
         }
+        Data.SetRuntimePackageLoader((kind, token) => LoadRuntimePackageFromDisk(kind, configDirectory, token));
         runtimeResources = resources.Where(pair => !IsPackedResource(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         return runtimeResources;
     }
@@ -67,6 +67,8 @@ internal sealed partial class GameDataCache
     {
         preparedRuntimePackages.Clear();
         Data.CompleteStartup();
+        foreach (var bundle in runtimeBundles.Values)
+            bundle.Packages.Clear();
         if (supplementalSnapshot is not null)
         {
             supplementalSnapshot = null;
@@ -79,6 +81,25 @@ internal sealed partial class GameDataCache
             communityLoaded = false;
             communityResources = new Dictionary<string, byte[]>();
         }
+    }
+
+    private byte[]? LoadRuntimePackageFromDisk(string kind, string configDirectory, CancellationToken cancellationToken)
+    {
+        var group = kind == "item-sources" ? "Community" : "Supplemental";
+        if (!runtimeBundles.TryGetValue(group, out var bundle) || !bundle.UsesCachedSources ||
+            !bundle.PackageHashes.TryGetValue(kind, out var expectedHash))
+            return null;
+        if (bundle.Packages.TryGetValue(kind, out var inMemory))
+            return inMemory;
+        var bundlePath = GetRuntimeCachePath(configDirectory, group);
+        var file = new FileInfo(bundlePath);
+        if (!file.Exists || file.Length > 64 * 1024 * 1024)
+            throw new InvalidDataException("Runtime data cache is unavailable.");
+        var loaded = DeserializeRuntimeBundle(File.ReadAllBytes(bundlePath), cancellationToken);
+        if (!loaded.Packages.TryGetValue(kind, out var payload) || payload.Length == 0 ||
+            !string.Equals(Convert.ToHexString(SHA256.HashData(payload)), expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Runtime cache package checksum mismatch: {kind}");
+        return payload;
     }
 
     private async Task<IReadOnlyDictionary<string, byte[]>> LoadRuntimeGroupAsync(
@@ -96,7 +117,7 @@ internal sealed partial class GameDataCache
                 if (file.Length > 64 * 1024 * 1024)
                     throw new InvalidDataException("Runtime data cache is too large.");
                 var bytes = await File.ReadAllBytesAsync(bundlePath, cancellationToken).ConfigureAwait(false);
-                var bundle = GameDataPackageCodec.Deserialize<RuntimeCacheBundle>(bytes, cancellationToken);
+                var bundle = DeserializeRuntimeBundle(bytes, cancellationToken);
                 if (bundle.SchemaVersion != 1 || bundle.GeneratorVersion != 1 || bundle.Group != group ||
                     bundle.GameVersion != gameVersion || bundle.EmbeddedHash != Data.RuntimeIndex.Groups[group] ||
                     bundle.CacheLength != stamp.Value.Length || bundle.CacheModifiedTicks != stamp.Value.Modified.Ticks)
@@ -106,7 +127,7 @@ internal sealed partial class GameDataCache
                 return RestoreRuntimeResources(bundle);
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
-                MessagePackSerializationException or InvalidOperationException or ArgumentException)
+                InvalidOperationException or ArgumentException)
             {
             }
         }
@@ -300,17 +321,17 @@ internal sealed partial class GameDataCache
         string.Equals(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))), expectedHash, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPackedResource(string name) => name is "WikiItemSources.json" or "ItemPatch.csv" or "ItemSupplement.csv" or
-        "DungeonBoss.csv" or "DungeonChest.csv" or "DungeonBossDrop.csv" or "DungeonBossChest.csv" or "DungeonChestItem.csv";
+        "DungeonBoss.csv" or "DungeonChest.csv" or "DungeonBossDrop.csv" or "DungeonBossChest.csv" or "DungeonChestItem.csv" or "QuestTurnInItems.csv";
 
     private static string GetSourceCachePath(string configDirectory, string group) => Path.Combine(configDirectory, "Data", group + "Data.json");
 
-    private static string GetRuntimeCachePath(string configDirectory, string group) => Path.Combine(configDirectory, "Data", group + "Data.runtime.msgpack");
+    private static string GetRuntimeCachePath(string configDirectory, string group) => Path.Combine(configDirectory, "Data", group + "Data.runtime.bin");
 
     private static void SaveRuntimeBundle(string path, RuntimeCacheBundle bundle, CancellationToken cancellationToken)
     {
         try
         {
-            var bytes = GameDataPackageCodec.Serialize(bundle, cancellationToken);
+            var bytes = SerializeRuntimeBundle(bundle, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             AtomicFile.WriteAllBytes(path, bytes);
         }
@@ -319,23 +340,108 @@ internal sealed partial class GameDataCache
         }
     }
 
-    [MessagePackObject(AllowPrivate = true)]
-    internal sealed partial class RuntimeCacheBundle
+    private static byte[] SerializeRuntimeBundle(RuntimeCacheBundle bundle, CancellationToken cancellationToken) =>
+        GameDataPackageCodec.SerializePayload(GameDataPackageCodec.KIND_RUNTIME_CACHE_BUNDLE, writer =>
+        {
+            writer.Write7BitEncodedInt(bundle.SchemaVersion);
+            writer.Write7BitEncodedInt(bundle.GeneratorVersion);
+            writer.Write(bundle.Group);
+            writer.Write(bundle.EmbeddedHash);
+            writer.Write(bundle.GameVersion);
+            writer.Write(bundle.CacheLength);
+            writer.Write(bundle.CacheModifiedTicks);
+            writer.Write(bundle.UsesCachedSources);
+            writer.Write(bundle.Revision);
+            writer.Write(bundle.CheckedAt.Ticks);
+            writer.Write(bundle.CheckedAt.Offset.Ticks);
+
+            writer.Write7BitEncodedInt(bundle.Packages.Count);
+            foreach (var (key, value) in bundle.Packages)
+            {
+                writer.Write(key);
+                writer.Write7BitEncodedInt(value.Length);
+                writer.Write(value);
+            }
+            WriteStringMap(writer, bundle.PackageHashes);
+            WriteStringMap(writer, bundle.InputHashes);
+            writer.Write7BitEncodedInt(bundle.RowCounts.Count);
+            foreach (var (key, value) in bundle.RowCounts)
+            {
+                writer.Write(key);
+                writer.Write7BitEncodedInt(value);
+            }
+            WriteStringMap(writer, bundle.SmallFiles);
+        }, cancellationToken);
+
+    private static RuntimeCacheBundle DeserializeRuntimeBundle(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) =>
+        GameDataPackageCodec.DeserializePayload(bytes, GameDataPackageCodec.KIND_RUNTIME_CACHE_BUNDLE, reader =>
+        {
+            var bundle = new RuntimeCacheBundle
+            {
+                SchemaVersion = reader.Read7BitEncodedInt(),
+                GeneratorVersion = reader.Read7BitEncodedInt(),
+                Group = reader.ReadString(),
+                EmbeddedHash = reader.ReadString(),
+                GameVersion = reader.ReadString(),
+                CacheLength = reader.ReadInt64(),
+                CacheModifiedTicks = reader.ReadInt64(),
+                UsesCachedSources = reader.ReadBoolean(),
+                Revision = reader.ReadString(),
+                CheckedAt = new DateTimeOffset(reader.ReadInt64(), TimeSpan.FromTicks(reader.ReadInt64()))
+            };
+
+            var packageCount = GameDataPackageCodec.ReadCount(reader, 64);
+            for (var index = 0; index < packageCount; index++)
+            {
+                var key = reader.ReadString();
+                var payloadLength = GameDataPackageCodec.ReadCount(reader, 64 * 1024 * 1024);
+                var payload = reader.ReadBytes(payloadLength);
+                if (payload.Length != payloadLength)
+                    throw new InvalidDataException("Truncated runtime cache package entry.");
+                bundle.Packages.Add(key, payload);
+            }
+            ReadStringMap(reader, bundle.PackageHashes, 64);
+            ReadStringMap(reader, bundle.InputHashes, 256);
+            var rowCountEntries = GameDataPackageCodec.ReadCount(reader, 256);
+            for (var index = 0; index < rowCountEntries; index++)
+                bundle.RowCounts.Add(reader.ReadString(), reader.Read7BitEncodedInt());
+            ReadStringMap(reader, bundle.SmallFiles, 256);
+            return bundle;
+        }, cancellationToken);
+
+    private static void WriteStringMap(BinaryWriter writer, Dictionary<string, string> map)
     {
-        [Key(0)] public int SchemaVersion { get; set; }
-        [Key(1)] public int GeneratorVersion { get; set; }
-        [Key(2)] public string Group { get; set; } = string.Empty;
-        [Key(3)] public string EmbeddedHash { get; set; } = string.Empty;
-        [Key(4)] public string GameVersion { get; set; } = string.Empty;
-        [Key(5)] public long CacheLength { get; set; }
-        [Key(6)] public long CacheModifiedTicks { get; set; }
-        [Key(7)] public bool UsesCachedSources { get; set; }
-        [Key(8)] public string Revision { get; set; } = string.Empty;
-        [Key(9)] public DateTimeOffset CheckedAt { get; set; }
-        [Key(10)] public Dictionary<string, byte[]> Packages { get; set; } = new(StringComparer.Ordinal);
-        [Key(11)] public Dictionary<string, string> PackageHashes { get; set; } = new(StringComparer.Ordinal);
-        [Key(12)] public Dictionary<string, string> InputHashes { get; set; } = new(StringComparer.Ordinal);
-        [Key(13)] public Dictionary<string, int> RowCounts { get; set; } = new(StringComparer.Ordinal);
-        [Key(14)] public Dictionary<string, string> SmallFiles { get; set; } = new(StringComparer.Ordinal);
+        writer.Write7BitEncodedInt(map.Count);
+        foreach (var (key, value) in map)
+        {
+            writer.Write(key);
+            writer.Write(value);
+        }
+    }
+
+    private static void ReadStringMap(BinaryReader reader, Dictionary<string, string> map, int maxCount)
+    {
+        var count = GameDataPackageCodec.ReadCount(reader, maxCount);
+        for (var index = 0; index < count; index++)
+            map.Add(reader.ReadString(), reader.ReadString());
+    }
+
+    internal sealed class RuntimeCacheBundle
+    {
+        public int SchemaVersion { get; set; }
+        public int GeneratorVersion { get; set; }
+        public string Group { get; set; } = string.Empty;
+        public string EmbeddedHash { get; set; } = string.Empty;
+        public string GameVersion { get; set; } = string.Empty;
+        public long CacheLength { get; set; }
+        public long CacheModifiedTicks { get; set; }
+        public bool UsesCachedSources { get; set; }
+        public string Revision { get; set; } = string.Empty;
+        public DateTimeOffset CheckedAt { get; set; }
+        public Dictionary<string, byte[]> Packages { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> PackageHashes { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> InputHashes { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> RowCounts { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> SmallFiles { get; set; } = new(StringComparer.Ordinal);
     }
 }

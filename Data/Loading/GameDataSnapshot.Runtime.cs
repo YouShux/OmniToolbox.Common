@@ -2,22 +2,24 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
-using MessagePack;
 
 namespace OmniToolbox.Data;
 
 internal sealed partial class GameDataSnapshot
 {
     private readonly Dictionary<string, byte[]> runtimePackages = new(StringComparer.Ordinal);
+    private readonly HashSet<string> installedRuntimeKinds = new(StringComparer.Ordinal);
     private readonly object itemCatalogSync = new();
     private readonly object wikiItemsSync = new();
     private readonly object dungeonSourcesSync = new();
     private readonly object questTurnInsSync = new();
+    private Func<string, CancellationToken, byte[]?>? runtimePackageLoader;
     private GameDataPackageIndex? runtimeIndex;
     private ItemCatalogData? itemCatalog;
     private WikiItemData? wikiItems;
     private DungeonSourceData? dungeonSources;
     private QuestTurnInData? questTurnIns;
+    private bool startupCompleted;
 
     internal GameDataPackageIndex RuntimeIndex
     {
@@ -52,8 +54,32 @@ internal sealed partial class GameDataSnapshot
             {
                 if (!RuntimeIndex.Packages.ContainsKey(kind) || !runtimePackages.TryAdd(kind, bytes))
                     throw new InvalidDataException($"Duplicate or unknown runtime package: {kind}");
+                installedRuntimeKinds.Add(kind);
             }
         }
+    }
+
+    internal void SetRuntimePackageLoader(Func<string, CancellationToken, byte[]?>? loader)
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            runtimePackageLoader = loader;
+        }
+    }
+
+    private void ReleaseRuntimeData()
+    {
+        startupCompleted = true;
+        runtimePackages.Clear();
+        lock (itemCatalogSync)
+            itemCatalog = null;
+        lock (wikiItemsSync)
+            wikiItems = null;
+        lock (dungeonSourcesSync)
+            dungeonSources = null;
+        lock (questTurnInsSync)
+            questTurnIns = null;
     }
 
     internal void RegisterSourceFallback(string name, Func<string> readSource)
@@ -69,21 +95,25 @@ internal sealed partial class GameDataSnapshot
             ObjectDisposedException.ThrowIf(disposed, this);
             if (itemCatalog is not null)
                 return itemCatalog;
-            try
+            ItemCatalogData loaded;
+            if (RequiresSourceConversion("item-catalog"))
             {
-                if (RequiresSourceConversion("item-catalog"))
-                    throw new InvalidOperationException("Selected source data requires an item catalog conversion.");
-                itemCatalog = DecodeRuntimePackage<ItemCatalogData>("item-catalog", cancellationToken);
+                loaded = BuildItemCatalogFromSelected(cancellationToken);
             }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or MessagePackSerializationException or InvalidOperationException)
+            else
             {
-                itemCatalog = GameDataPackageBuilder.BuildItemCatalog(new Dictionary<string, string>
+                try
                 {
-                    ["ItemSupplement.csv"] = GetSelected("ItemSupplement.csv").Content,
-                    ["ItemPatch.csv"] = GetSelected("ItemPatch.csv").Content
-                }, cancellationToken);
+                    loaded = DecodeRuntimePackage<ItemCatalogData>("item-catalog", cancellationToken);
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException && HasSourceFallback("item-catalog"))
+                {
+                    loaded = BuildItemCatalogFromSelected(cancellationToken);
+                }
             }
-            return itemCatalog;
+            if (!Volatile.Read(ref startupCompleted))
+                itemCatalog = loaded;
+            return loaded;
         }
     }
 
@@ -94,17 +124,25 @@ internal sealed partial class GameDataSnapshot
             ObjectDisposedException.ThrowIf(disposed, this);
             if (wikiItems is not null)
                 return wikiItems;
-            try
+            WikiItemData loaded;
+            if (RequiresSourceConversion("item-sources"))
             {
-                if (RequiresSourceConversion("item-sources"))
-                    throw new InvalidOperationException("Selected source data requires an item source conversion.");
-                wikiItems = DecodeRuntimePackage<WikiItemData>("item-sources", cancellationToken);
+                loaded = GameDataPackageBuilder.BuildWikiItems(GetSelected("WikiItemSources.json").Content, cancellationToken);
             }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or MessagePackSerializationException or InvalidOperationException)
+            else
             {
-                wikiItems = GameDataPackageBuilder.BuildWikiItems(GetSelected("WikiItemSources.json").Content, cancellationToken);
+                try
+                {
+                    loaded = DecodeRuntimePackage<WikiItemData>("item-sources", cancellationToken);
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException && HasSourceFallback("item-sources"))
+                {
+                    loaded = GameDataPackageBuilder.BuildWikiItems(GetSelected("WikiItemSources.json").Content, cancellationToken);
+                }
             }
-            return wikiItems;
+            if (!Volatile.Read(ref startupCompleted))
+                wikiItems = loaded;
+            return loaded;
         }
     }
 
@@ -115,19 +153,25 @@ internal sealed partial class GameDataSnapshot
             ObjectDisposedException.ThrowIf(disposed, this);
             if (dungeonSources is not null)
                 return dungeonSources;
-            try
+            DungeonSourceData loaded;
+            if (RequiresSourceConversion("dungeon-sources"))
             {
-                if (RequiresSourceConversion("dungeon-sources"))
-                    throw new InvalidOperationException("Selected source data requires a dungeon source conversion.");
-                dungeonSources = DecodeRuntimePackage<DungeonSourceData>("dungeon-sources", cancellationToken);
+                loaded = BuildDungeonSourcesFromSelected(cancellationToken);
             }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or MessagePackSerializationException or InvalidOperationException)
+            else
             {
-                var files = RuntimeIndex.Packages["dungeon-sources"].Inputs.ToDictionary(
-                    name => name, name => GetSelected(name).Content, StringComparer.Ordinal);
-                dungeonSources = GameDataPackageBuilder.BuildDungeonSources(files, cancellationToken);
+                try
+                {
+                    loaded = DecodeRuntimePackage<DungeonSourceData>("dungeon-sources", cancellationToken);
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException && HasSourceFallback("dungeon-sources"))
+                {
+                    loaded = BuildDungeonSourcesFromSelected(cancellationToken);
+                }
             }
-            return dungeonSources;
+            if (!Volatile.Read(ref startupCompleted))
+                dungeonSources = loaded;
+            return loaded;
         }
     }
 
@@ -138,34 +182,92 @@ internal sealed partial class GameDataSnapshot
             ObjectDisposedException.ThrowIf(disposed, this);
             if (questTurnIns is not null)
                 return questTurnIns;
-            try
+            QuestTurnInData loaded;
+            if (RequiresSourceConversion("quest-turnins"))
             {
-                if (RequiresSourceConversion("quest-turnins"))
-                    throw new InvalidOperationException("Selected source data requires a quest turn-in conversion.");
-                questTurnIns = DecodeRuntimePackage<QuestTurnInData>("quest-turnins", cancellationToken);
-            }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or MessagePackSerializationException or InvalidOperationException)
-            {
-                questTurnIns = GameDataPackageBuilder.BuildQuestTurnIns(new Dictionary<string, string>
+                loaded = GameDataPackageBuilder.BuildQuestTurnIns(new Dictionary<string, string>
                 {
                     ["QuestTurnInItems.csv"] = GetSelected("QuestTurnInItems.csv").Content
                 }, cancellationToken);
             }
-            return questTurnIns;
+            else
+            {
+                try
+                {
+                    loaded = DecodeRuntimePackage<QuestTurnInData>("quest-turnins", cancellationToken);
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException && HasSourceFallback("quest-turnins"))
+                {
+                    loaded = GameDataPackageBuilder.BuildQuestTurnIns(new Dictionary<string, string>
+                    {
+                        ["QuestTurnInItems.csv"] = GetSelected("QuestTurnInItems.csv").Content
+                    }, cancellationToken);
+                }
+            }
+            if (!Volatile.Read(ref startupCompleted))
+                questTurnIns = loaded;
+            return loaded;
+        }
+    }
+
+    private ItemCatalogData BuildItemCatalogFromSelected(CancellationToken cancellationToken) =>
+        GameDataPackageBuilder.BuildItemCatalog(new Dictionary<string, string>
+        {
+            ["ItemSupplement.csv"] = GetSelected("ItemSupplement.csv").Content,
+            ["ItemPatch.csv"] = GetSelected("ItemPatch.csv").Content
+        }, cancellationToken);
+
+    private DungeonSourceData BuildDungeonSourcesFromSelected(CancellationToken cancellationToken)
+    {
+        var files = RuntimeIndex.Packages["dungeon-sources"].Inputs.ToDictionary(
+            name => name, name => GetSelected(name).Content, StringComparer.Ordinal);
+        return GameDataPackageBuilder.BuildDungeonSources(files, cancellationToken);
+    }
+
+    private bool HasSourceFallback(string kind)
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return RuntimeIndex.Packages[kind].Inputs.All(name => selected.ContainsKey(name) || sourceFallbacks.ContainsKey(name));
         }
     }
 
     private T DecodeRuntimePackage<T>(string kind, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        byte[] bytes;
+        byte[]? bytes;
+        Func<string, CancellationToken, byte[]?>? loader = null;
+        bool cacheInMemory;
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            cacheInMemory = !startupCompleted;
             if (runtimePackages.TryGetValue(kind, out var existing))
+            {
                 bytes = existing;
+            }
+            else if (installedRuntimeKinds.Contains(kind))
+            {
+                bytes = null;
+                loader = runtimePackageLoader;
+            }
             else
-                bytes = ReadEmbeddedRuntimePackage(kind);
+            {
+                bytes = ReadEmbeddedRuntimePackage(kind, cacheInMemory);
+            }
+        }
+        if (bytes is null)
+        {
+            bytes = loader?.Invoke(kind, cancellationToken);
+            if (bytes is null)
+            {
+                lock (sync)
+                {
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    bytes = ReadEmbeddedRuntimePackage(kind, !startupCompleted);
+                }
+            }
         }
         return GameDataPackageCodec.Deserialize<T>(bytes, cancellationToken);
     }
@@ -175,11 +277,12 @@ internal sealed partial class GameDataSnapshot
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return !runtimePackages.ContainsKey(kind) && RuntimeIndex.Packages[kind].Inputs.Any(selected.ContainsKey);
+            return !runtimePackages.ContainsKey(kind) && !installedRuntimeKinds.Contains(kind) &&
+                   RuntimeIndex.Packages[kind].Inputs.Any(selected.ContainsKey);
         }
     }
 
-    private byte[] ReadEmbeddedRuntimePackage(string kind)
+    private byte[] ReadEmbeddedRuntimePackage(string kind, bool cacheInMemory)
     {
         var package = RuntimeIndex.Packages[kind];
         using var stream = typeof(EmbeddedData).Assembly.GetManifestResourceStream("OmniToolbox.Data.Runtime." + package.Name)
@@ -191,7 +294,8 @@ internal sealed partial class GameDataSnapshot
         var bytes = destination.ToArray();
         if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), package.SHA256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Game data runtime package checksum mismatch: {kind}");
-        runtimePackages.Add(kind, bytes);
+        if (cacheInMemory)
+            runtimePackages.Add(kind, bytes);
         return bytes;
     }
 }

@@ -1,58 +1,50 @@
-using MessagePack;
-
 namespace OmniToolbox.Data;
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class ItemCatalogData
+internal sealed class ItemCatalogData
 {
-    [Key(0)] public ItemSupplementRow[] ItemSupplements { get; set; } = [];
-    [Key(1)] public ItemPatchRow[] PatchRanges { get; set; } = [];
+    public ItemSupplementRow[] ItemSupplements { get; set; } = [];
+    public ItemPatchRow[] PatchRanges { get; set; } = [];
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class ItemSupplementRow
+internal sealed class ItemSupplementRow
 {
-    [Key(0)] public uint ItemID { get; set; }
-    [Key(1)] public uint SourceItemID { get; set; }
-    [Key(2)] public uint Source { get; set; }
-    [Key(3)] public uint? Min { get; set; }
-    [Key(4)] public uint? Max { get; set; }
-    [Key(5)] public decimal? Probability { get; set; }
+    public uint ItemID { get; set; }
+    public uint SourceItemID { get; set; }
+    public uint Source { get; set; }
+    public uint? Min { get; set; }
+    public uint? Max { get; set; }
+    public decimal? Probability { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class ItemPatchRow
+internal sealed class ItemPatchRow
 {
-    [Key(0)] public uint StartItemID { get; set; }
-    [Key(1)] public uint EndItemID { get; set; }
-    [Key(2)] public decimal Patch { get; set; }
+    public uint StartItemID { get; set; }
+    public uint EndItemID { get; set; }
+    public decimal Patch { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class WikiItemData
+internal sealed class WikiItemData
 {
-    [Key(0)] public int SchemaVersion { get; set; }
-    [Key(1)] public string Source { get; set; } = string.Empty;
-    [Key(2)] public string GeneratedAtUTC { get; set; } = string.Empty;
-    [Key(3)] public int ItemCount { get; set; }
-    [Key(4)] public WikiPatchRow[] Patches { get; set; } = [];
-    [Key(5)] public uint[] UnobtainableItemIDs { get; set; } = [];
-    [Key(6)] public WikiSourceRow[] Sources { get; set; } = [];
-    [Key(7)] public WikiItemRow[] Items { get; set; } = [];
+    public int SchemaVersion { get; set; }
+    public string Source { get; set; } = string.Empty;
+    public string GeneratedAtUTC { get; set; } = string.Empty;
+    public int ItemCount { get; set; }
+    public WikiPatchRow[] Patches { get; set; } = [];
+    public uint[] UnobtainableItemIDs { get; set; } = [];
+    public WikiSourceRow[] Sources { get; set; } = [];
+    public WikiItemRow[] Items { get; set; } = [];
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class WikiPatchRow
+internal sealed class WikiPatchRow
 {
-    [Key(0)] public uint ItemID { get; set; }
-    [Key(1)] public decimal Patch { get; set; }
+    public uint ItemID { get; set; }
+    public decimal Patch { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class WikiItemRow
+internal sealed class WikiItemRow
 {
-    [Key(0)] public uint ItemID { get; set; }
-    [Key(1)] public int[] SourceIndices { get; set; } = [];
+    public uint ItemID { get; set; }
+    public int[] SourceIndices { get; set; } = [];
 }
 
 [Flags]
@@ -67,99 +59,90 @@ internal enum WikiSourceFields : byte
     GilShop = 32
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class WikiSourceRow
+internal sealed class WikiSourceRow
 {
-    [Key(0)] public int Category { get; set; }
-    [Key(1)] public uint SourceID { get; set; }
-    [Key(2)] public string? Name { get; set; }
-    [Key(3)] public string? Detail { get; set; }
-    [Key(4)] public uint? MapID { get; set; }
-    [Key(5)] public decimal? X { get; set; }
-    [Key(6)] public decimal? Y { get; set; }
-    [Key(7)] public uint[]? RequiredQuestIDs { get; set; }
-    [Key(8)] public uint[]? CostItemIDs { get; set; }
-    [Key(9)] public bool? IsGilShop { get; set; }
-    [Key(10)] public WikiSourceFields Fields { get; set; }
+    public int Category { get; set; }
+    public uint SourceID { get; set; }
+    public string? Name { get; set; }
+    public string? Detail { get; set; }
+    public uint? MapID { get; set; }
+    public decimal? X { get; set; }
+    public decimal? Y { get; set; }
+    public uint[]? RequiredQuestIDs { get; set; }
+    public uint[]? CostItemIDs { get; set; }
+    public bool? IsGilShop { get; set; }
+    public WikiSourceFields Fields { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonSourceData
+internal sealed class DungeonSourceData
 {
-    [Key(0)] public DungeonBossRow[] Bosses { get; set; } = [];
-    [Key(1)] public DungeonChestRow[] Chests { get; set; } = [];
-    [Key(2)] public DungeonBossDropRow[] BossDrops { get; set; } = [];
-    [Key(3)] public DungeonBossChestRow[] BossChests { get; set; } = [];
-    [Key(4)] public DungeonChestItemRow[] ChestItems { get; set; } = [];
+    public DungeonBossRow[] Bosses { get; set; } = [];
+    public DungeonChestRow[] Chests { get; set; } = [];
+    public DungeonBossDropRow[] BossDrops { get; set; } = [];
+    public DungeonBossChestRow[] BossChests { get; set; } = [];
+    public DungeonChestItemRow[] ChestItems { get; set; } = [];
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonBossRow
+internal sealed class DungeonBossRow
 {
-    [Key(0)] public uint RowID { get; set; }
-    [Key(1)] public uint BNPCNameID { get; set; }
-    [Key(2)] public uint ContentFinderConditionID { get; set; }
-    [Key(3)] public uint FightNo { get; set; }
+    public uint RowID { get; set; }
+    public uint BNPCNameID { get; set; }
+    public uint ContentFinderConditionID { get; set; }
+    public uint FightNo { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonChestRow
+internal sealed class DungeonChestRow
 {
-    [Key(0)] public uint RowID { get; set; }
-    [Key(1)] public uint ChestNo { get; set; }
-    [Key(2)] public uint ContentFinderConditionID { get; set; }
-    [Key(3)] public uint MapID { get; set; }
-    [Key(4)] public uint TerritoryTypeID { get; set; }
-    [Key(5)] public uint TreasureID { get; set; }
-    [Key(6)] public uint DungeonBossID { get; set; }
-    [Key(7)] public string Position { get; set; } = string.Empty;
+    public uint RowID { get; set; }
+    public uint ChestNo { get; set; }
+    public uint ContentFinderConditionID { get; set; }
+    public uint MapID { get; set; }
+    public uint TerritoryTypeID { get; set; }
+    public uint TreasureID { get; set; }
+    public uint DungeonBossID { get; set; }
+    public string Position { get; set; } = string.Empty;
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonBossDropRow
+internal sealed class DungeonBossDropRow
 {
-    [Key(0)] public uint RowID { get; set; }
-    [Key(1)] public uint ContentFinderConditionID { get; set; }
-    [Key(2)] public uint FightNo { get; set; }
-    [Key(3)] public uint ItemID { get; set; }
-    [Key(4)] public uint Quantity { get; set; }
+    public uint RowID { get; set; }
+    public uint ContentFinderConditionID { get; set; }
+    public uint FightNo { get; set; }
+    public uint ItemID { get; set; }
+    public uint Quantity { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonBossChestRow
+internal sealed class DungeonBossChestRow
 {
-    [Key(0)] public uint RowID { get; set; }
-    [Key(1)] public uint ItemID { get; set; }
-    [Key(2)] public uint ContentFinderConditionID { get; set; }
-    [Key(3)] public uint Quantity { get; set; }
-    [Key(4)] public uint FightNo { get; set; }
-    [Key(5)] public uint CofferNo { get; set; }
+    public uint RowID { get; set; }
+    public uint ItemID { get; set; }
+    public uint ContentFinderConditionID { get; set; }
+    public uint Quantity { get; set; }
+    public uint FightNo { get; set; }
+    public uint CofferNo { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class DungeonChestItemRow
+internal sealed class DungeonChestItemRow
 {
-    [Key(0)] public uint RowID { get; set; }
-    [Key(1)] public uint ItemID { get; set; }
-    [Key(2)] public uint ChestID { get; set; }
-    [Key(3)] public uint Min { get; set; }
-    [Key(4)] public uint Max { get; set; }
-    [Key(5)] public decimal Probability { get; set; }
+    public uint RowID { get; set; }
+    public uint ItemID { get; set; }
+    public uint ChestID { get; set; }
+    public uint Min { get; set; }
+    public uint Max { get; set; }
+    public decimal Probability { get; set; }
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class QuestTurnInData
+internal sealed class QuestTurnInData
 {
-    [Key(0)] public QuestTurnInRow[] Items { get; set; } = [];
+    public QuestTurnInRow[] Items { get; set; } = [];
 }
 
-[MessagePackObject(AllowPrivate = true)]
-internal sealed partial class QuestTurnInRow
+internal sealed class QuestTurnInRow
 {
-    [Key(0)] public uint ItemID { get; set; }
-    [Key(1)] public uint QuestID { get; set; }
-    [Key(2)] public uint Quantity { get; set; }
-    [Key(3)] public uint IsHQ { get; set; }
+    public uint ItemID { get; set; }
+    public uint QuestID { get; set; }
+    public uint Quantity { get; set; }
+    public uint IsHQ { get; set; }
 }
 
 internal sealed class GameDataPackageIndex

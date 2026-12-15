@@ -16,8 +16,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CsvHelper" Version="33.1.0" />
-    <PackageReference Include="MessagePack" Version="3.1.12" />
     <PackageReference Include="DailyRoutines.CodeAnalysis" Version="2.6.0">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -39,6 +37,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Data\Resources\**\*.csv;Data\Resources\**\*.json"
+                      Exclude="Data\Resources\Collections\WikiItemSources.json;Data\Resources\ClientSupplemental\ItemSupplement.csv;Data\Resources\ClientSupplemental\ItemPatch.csv;Data\Resources\ClientSupplemental\DungeonBoss.csv;Data\Resources\ClientSupplemental\DungeonChest.csv;Data\Resources\ClientSupplemental\DungeonBossDrop.csv;Data\Resources\ClientSupplemental\DungeonBossChest.csv;Data\Resources\ClientSupplemental\DungeonChestItem.csv;Data\Resources\Items\QuestTurnInItems.csv"
                       Link="Data\%(Filename)%(Extension)"
                       LogicalName="OmniToolbox.Data.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Data\resource-manifest.json"
@@ -68,7 +67,7 @@
       <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\..\lib\TreeTools\Tools\GameData\Program.cs;$(MSBuildProjectDirectory)\Data\Runtime\*.cs;$(MSBuildProjectDirectory)\Data\Loading\GameDataCSV.cs" />
       <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\Data\resource-manifest.json;$(MSBuildProjectDirectory)\Data\Resources\**\*.csv;$(MSBuildProjectDirectory)\Data\Resources\**\*.json" />
       <OmniRuntimeDataInput Include="$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.props;$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.targets" />
-      <OmniRuntimeDataExpectedOutput Include="$(OmniRuntimeDataDirectory)\item-catalog.msgpack;$(OmniRuntimeDataDirectory)\item-sources.msgpack;$(OmniRuntimeDataDirectory)\dungeon-sources.msgpack;$(OmniRuntimeDataDirectory)\quest-turnins.msgpack;$(OmniRuntimeDataDirectory)\embedded-index.json" />
+      <OmniRuntimeDataExpectedOutput Include="$(OmniRuntimeDataDirectory)\item-catalog.bin;$(OmniRuntimeDataDirectory)\item-sources.bin;$(OmniRuntimeDataDirectory)\dungeon-sources.bin;$(OmniRuntimeDataDirectory)\quest-turnins.bin;$(OmniRuntimeDataDirectory)\embedded-index.json" />
       <FileWrites Include="$(OmniRuntimeDataInputsPath);$(OmniRuntimeDataStamp)" />
     </ItemGroup>
     <MakeDir Directories="$(OmniRuntimeDataDirectory)" />
@@ -91,7 +90,7 @@
   <Target Name="GenerateOmniRuntimeData" BeforeTargets="AssignTargetPaths" DependsOnTargets="GenerateOmniRuntimeDataFiles"
           Condition="'$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
-      <OmniRuntimeDataFile Include="$(OmniRuntimeDataDirectory)\*.msgpack;$(OmniRuntimeDataDirectory)\embedded-index.json" />
+      <OmniRuntimeDataFile Include="$(OmniRuntimeDataDirectory)\*.bin;$(OmniRuntimeDataDirectory)\embedded-index.json" />
       <EmbeddedResource Include="@(OmniRuntimeDataFile)"
                         LogicalName="OmniToolbox.Data.Runtime.%(OmniRuntimeDataFile.Filename)%(OmniRuntimeDataFile.Extension)"
                         Type="Non-Resx" WithCulture="false" />
@@ -103,12 +102,12 @@
   <PropertyGroup>
     <OmniLocalizationMode>Public</OmniLocalizationMode>
     <OmniLocalizationFolder>PublicLocalization</OmniLocalizationFolder>
-    <OmniLocalizationExtension>xlf</OmniLocalizationExtension>
+    <OmniLocalizationOutputFile>Official.locbr</OmniLocalizationOutputFile>
   </PropertyGroup>
   <Import Project="..\tools\Omni.Localization.targets" />
   <Target Name="GeneratePublicLocalization" BeforeTargets="AssignTargetPaths" DependsOnTargets="GenerateOmniLocalization">
     <ItemGroup>
-      <EmbeddedResource Include="@(OmniLocalizationFile)" LogicalName="OmniToolbox.Localization.Official.%(OmniLocalizationFile.Filename)%(OmniLocalizationFile.Extension)" />
+      <EmbeddedResource Include="@(OmniLocalizationFile)" LogicalName="OmniToolbox.Localization.%(OmniLocalizationFile.Filename)%(OmniLocalizationFile.Extension)" />
     </ItemGroup>
   </Target>
 </Project>

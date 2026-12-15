@@ -14,7 +14,7 @@ public sealed class ModuleLocalization
     private ModuleLocalization(OmniLoc.TextSource source)
     {
         foreach (var key in new[] { "Title", "Description" })
-            if (!source.TryGet(key, UILanguage.SimplifiedChinese, out _))
+            if (!source.HasKey(key, UILanguage.SimplifiedChinese))
                 throw new InvalidDataException($"Module localization requires a nonempty {key} entry.");
         this.source = source;
     }
@@ -46,7 +46,7 @@ public sealed class ModuleLocalization
                     throw new ArgumentOutOfRangeException(nameof(translations), language, "Only additional language translations are accepted.");
                 catalogs.Add(language, texts);
             }
-        return new(new(catalogs));
+        return new(OmniLoc.TextSource.Create(catalogs));
     }
 
     /// <summary>
