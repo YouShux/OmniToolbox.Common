@@ -15,6 +15,7 @@ public sealed class NativeAddonScaleRestoration : IDisposable
     private readonly IDictionary              addonConfigs;
     private readonly FieldInfo                scaleField;
     private readonly IEnumerable<NativeAddon> nativeAddons;
+    private readonly PropertyInfo?            isOverlayAddonProperty;
     private readonly IAddonLifecycle          addonLifecycle;
     private readonly Func<string, bool>       ownsAddon;
     private bool                              disposed;
@@ -24,15 +25,17 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         IDictionary              addonConfigs,
         FieldInfo                scaleField,
         IEnumerable<NativeAddon> nativeAddons,
+        PropertyInfo?            isOverlayAddonProperty,
         IAddonLifecycle          addonLifecycle,
         Func<string, bool>       ownsAddon
     )
     {
-        this.addonConfigs   = addonConfigs;
-        this.scaleField     = scaleField;
-        this.nativeAddons   = nativeAddons;
-        this.addonLifecycle = addonLifecycle;
-        this.ownsAddon      = ownsAddon;
+        this.addonConfigs           = addonConfigs;
+        this.scaleField             = scaleField;
+        this.nativeAddons           = nativeAddons;
+        this.isOverlayAddonProperty = isOverlayAddonProperty;
+        this.addonLifecycle         = addonLifecycle;
+        this.ownsAddon              = ownsAddon;
         addonLifecycle.RegisterListener(AddonEvent.PreSetup, OnPreSetup);
         try
         {
@@ -92,7 +95,8 @@ public sealed class NativeAddonScaleRestoration : IDisposable
                                  ?? throw new MissingMemberException(typeof(NativeAddon).FullName, "CreatedAddons");
             var addons = addonsProperty.GetValue(null) as IEnumerable<NativeAddon>
                          ?? throw new InvalidOperationException("AddonToolkit 原生窗口列表尚未初始化。");
-            return new(configs, scale, addons, addonLifecycle, ownsAddon);
+            var isOverlayAddon = typeof(NativeAddon).GetProperty("IsOverlayAddon", BindingFlags.Instance | BindingFlags.NonPublic);
+            return new(configs, scale, addons, isOverlayAddon, addonLifecycle, ownsAddon);
         }
         catch (Exception exception)
         {
@@ -107,20 +111,36 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         AddonArgs  args
     )
     {
-        if (disposed || !ownsAddon(args.AddonName) ||
-            addonConfigs[args.AddonName] is not { } config)
+        if (disposed || !ownsAddon(args.AddonName))
             return;
 
         try
         {
-            // AddonToolkit 初始状态跳过 100%；先补回该值，随后窗口自身的贴附缩放仍然优先。
-            if (scaleField.GetValue(config) is 1f)
-                ((AtkUnitBase*)args.Addon.Address)->SetScale(1f, true);
+            var addon = (AtkUnitBase*)args.Addon.Address;
+            if (ShouldSkipScaleRestoration(addon))
+                return;
+
+            // AddonToolkit 在首次打开（无配置项）或配置为 100% 时会跳过 SetScale，导致独立窗口未同步游戏全局 UI 缩放；
+            // 此处先补回全局缩放，后续贴附窗口在 OnSetup 中同步宿主缩放时仍可覆盖。
+            var config = addonConfigs[args.AddonName];
+            if (config is null || (scaleField.GetValue(config) is float savedScale && MathF.Abs(savedScale - 1f) < 0.0001f))
+                addon->SetScale(1f, true);
         }
         catch (Exception)
         {
             Dispose();
         }
+    }
+
+    private unsafe bool ShouldSkipScaleRestoration(AtkUnitBase* addon)
+    {
+        foreach (var window in nativeAddons)
+        {
+            if ((AtkUnitBase*)window == addon)
+                return window.IgnoreGlobalScale || isOverlayAddonProperty?.GetValue(window) is true;
+        }
+
+        return false;
     }
 
     private unsafe void OnPostSetup
