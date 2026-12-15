@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using OmenTools.OmenService;
+using OmniToolbox.IO;
 using TreeTools.IO;
 
 namespace OmniToolbox.Data;
@@ -80,7 +81,7 @@ internal sealed partial class GameDataCache : IDisposable
     )
     {
         var (embedded, embeddedHash) = await ReadEmbeddedAsync(FileNames, cancellationToken).ConfigureAwait(false);
-        var path = Path.Combine(configDirectory, "Data", "SupplementalData.json");
+        var path = OmniStoragePaths.GetCachePath(configDirectory, "Data", "SupplementalData.json");
         var snapshot = supplementalSnapshot;
         var resources = supplementalResources;
         try

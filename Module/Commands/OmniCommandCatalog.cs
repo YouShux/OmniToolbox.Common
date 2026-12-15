@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Threading;
 using OmniToolbox.Common.Module.Abstractions;
 using OmniToolbox.Config;
 using OmniToolbox.UI;
@@ -9,16 +10,46 @@ namespace OmniToolbox.Commands;
 
 public static class OmniCommandCatalog
 {
-    private static readonly Lazy<FrozenDictionary<string, OmniCommandDefinition>> Aliases            = new(CreateAliases);
-    private static readonly Regex                                                 CommandTextPattern = new(@"(?<prefix>/omni[ \t]+)(?<name>\S+)(?:(?<argSpace>[ \t]+)(?<arg>(?!/omni\b)\S+))?",
+    private static readonly object                                  DefinitionsSync    = new();
+    private static readonly Regex                                   CommandTextPattern = new(@"(?<prefix>/omni[ \t]+)(?<name>\S+)(?:(?<argSpace>[ \t]+)(?<arg>(?!/omni\b)\S+))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static CommandDisplayMode                                             DisplayMode;
+    private static IReadOnlyList<OmniCommandDefinition>?            definitions;
+    private static FrozenDictionary<string, OmniCommandDefinition>? aliases;
+    private static CommandDisplayMode                               DisplayMode;
 
     public static void SetDisplayMode(CommandDisplayMode value) => DisplayMode = value;
 
-    private static FrozenDictionary<string, OmniCommandDefinition> CreateAliases()
+    public static IReadOnlyList<OmniCommandDefinition> Definitions => Volatile.Read(ref definitions) ?? BuiltInDefinitions;
+
+    public static void RegisterAdditionalDefinitions(IEnumerable<OmniCommandDefinition> additionalDefinitions)
     {
-        return Definitions.SelectMany(definition =>
+        ArgumentNullException.ThrowIfNull(additionalDefinitions);
+        lock (DefinitionsSync)
+        {
+            var current = definitions ?? BuiltInDefinitions;
+            var existing = new HashSet<string>(current.Select(static item => item.Name), StringComparer.OrdinalIgnoreCase);
+            var merged = new List<OmniCommandDefinition>(current);
+            var added = false;
+            foreach (var definition in additionalDefinitions)
+            {
+                if (existing.Add(definition.Name))
+                {
+                    merged.Add(definition);
+                    added = true;
+                }
+            }
+
+            if (!added)
+                return;
+
+            Volatile.Write(ref definitions, Array.AsReadOnly(merged.ToArray()));
+            Volatile.Write(ref aliases, null);
+        }
+    }
+
+    private static FrozenDictionary<string, OmniCommandDefinition> CreateAliases(IReadOnlyList<OmniCommandDefinition> source)
+    {
+        return source.SelectMany(definition =>
             UILanguages.All.Where(OmniLoc.IsComplete)
                 .Select(language => KeyValuePair.Create(OmniLoc.Get(definition.NameKey, language), definition))
                 .Prepend(KeyValuePair.Create(definition.Name, definition)))
@@ -26,7 +57,23 @@ public static class OmniCommandCatalog
             .ToFrozenDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
     }
 
-    public static OmniCommandDefinition? Find(string token) => Aliases.Value.GetValueOrDefault(token);
+    private static FrozenDictionary<string, OmniCommandDefinition> GetAliases()
+    {
+        if (Volatile.Read(ref aliases) is { } current)
+            return current;
+
+        lock (DefinitionsSync)
+        {
+            if (aliases is { } existing)
+                return existing;
+
+            var built = CreateAliases(definitions ?? BuiltInDefinitions);
+            Volatile.Write(ref aliases, built);
+            return built;
+        }
+    }
+
+    public static OmniCommandDefinition? Find(string token) => GetAliases().GetValueOrDefault(token);
 
     public static (string Name, string Arguments) Split(string arguments)
     {
@@ -249,7 +296,7 @@ public static class OmniCommandCatalog
         "worldtravel"
     ];
 
-    public static IReadOnlyList<OmniCommandDefinition> Definitions { get; } = Array.AsReadOnly<OmniCommandDefinition>(
+    private static readonly IReadOnlyList<OmniCommandDefinition> BuiltInDefinitions = Array.AsReadOnly<OmniCommandDefinition>(
     [
         new("help", "帮助", "", "显示命令用法", null, OmniCommandArguments.None),
         new("tree", "妙妙屋", "", "打开树树妙妙屋", null, OmniCommandArguments.None),

@@ -48,21 +48,30 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         }
     }
 
-    /// <summary>在 AddonToolkit 读取配置前，将旧版 KamiToolKit 子目录中的窗口位置/缩放配置迁移到插件配置根目录。</summary>
+    /// <summary>在 AddonToolkit 读取配置前，将旧版 KamiToolKit 子目录中的窗口位置/缩放配置迁至插件配置根目录并清理残留。</summary>
     public static void MigrateLegacyConfigFile(string pluginConfigDirectory)
     {
         if (string.IsNullOrWhiteSpace(pluginConfigDirectory))
             return;
 
         var targetPath = Path.Combine(pluginConfigDirectory, "addonconfig.json");
-        var legacyPath = Path.Combine(pluginConfigDirectory, "KamiToolKit", "addonconfig.json");
-        if (File.Exists(targetPath) || !File.Exists(legacyPath))
+        var legacyDirectory = Path.Combine(pluginConfigDirectory, "KamiToolKit");
+        var legacyPath = Path.Combine(legacyDirectory, "addonconfig.json");
+        if (!File.Exists(legacyPath))
             return;
 
         try
         {
             Directory.CreateDirectory(pluginConfigDirectory);
-            File.Copy(legacyPath, targetPath, overwrite: false);
+            if (!File.Exists(targetPath))
+                File.Move(legacyPath, targetPath);
+            else
+                File.Delete(legacyPath);
+
+            if (Directory.Exists(legacyDirectory) &&
+                (File.GetAttributes(legacyDirectory) & FileAttributes.ReparsePoint) == 0 &&
+                !Directory.EnumerateFileSystemEntries(legacyDirectory).Any())
+                Directory.Delete(legacyDirectory);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

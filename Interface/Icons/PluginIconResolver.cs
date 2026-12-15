@@ -13,6 +13,7 @@ using Dalamud.Plugin.Internal.Types.Manifest;
 using OmenTools;
 using OmenTools.Dalamud;
 using OmenTools.OmenService;
+using OmniToolbox.IO;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.UI;
@@ -45,8 +46,8 @@ internal static class PluginIconResolver
     private static readonly Dictionary<string, string>                                                    Prefixes       = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string>                                                    DiskFilesByPrefix = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SemaphoreSlim                                                                 DownloadSemaphore = new(6, 6);
-    private static readonly string                                                                        CacheDirectory    = Path.Combine(
-        DalamudServices.PluginInterface.GetPluginConfigDirectory(), "TreeHouse", "MultiToolbar", "Cache", "PluginIcons");
+    private static readonly string                                                                        CacheDirectory    =
+        OmniStoragePaths.GetCacheDirectory(DalamudServices.PluginInterface.GetPluginConfigDirectory(), "PluginIcons");
     private static readonly FeatureLifetime                                                               CacheLifetime     = new();
     private static Guid?                                                                                  PNGContainerGUID;
     private static int                                                                                    RemoteIconsDirty      = 1;

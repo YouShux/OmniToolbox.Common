@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using OmniToolbox.IO;
 using TreeTools.IO;
 
 namespace OmniToolbox.Data;
@@ -323,9 +324,11 @@ internal sealed partial class GameDataCache
     private static bool IsPackedResource(string name) => name is "WikiItemSources.json" or "ItemPatch.csv" or "ItemSupplement.csv" or
         "DungeonBoss.csv" or "DungeonChest.csv" or "DungeonBossDrop.csv" or "DungeonBossChest.csv" or "DungeonChestItem.csv" or "QuestTurnInItems.csv";
 
-    private static string GetSourceCachePath(string configDirectory, string group) => Path.Combine(configDirectory, "Data", group + "Data.json");
+    private static string GetSourceCachePath(string configDirectory, string group) =>
+        OmniStoragePaths.GetCachePath(configDirectory, "Data", group + "Data.json");
 
-    private static string GetRuntimeCachePath(string configDirectory, string group) => Path.Combine(configDirectory, "Data", group + "Data.runtime.bin");
+    private static string GetRuntimeCachePath(string configDirectory, string group) =>
+        OmniStoragePaths.GetCachePath(configDirectory, "Data", group + "Data.runtime.bin");
 
     private static void SaveRuntimeBundle(string path, RuntimeCacheBundle bundle, CancellationToken cancellationToken)
     {
