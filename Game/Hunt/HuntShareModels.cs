@@ -38,7 +38,6 @@ public static class HuntShareModels
     public static class StreamEventKind
     {
         public const string SPAWNED = "spawned";
-        public const string UPDATED = "updated";
         public const string KILLED  = "killed";
         public const string CLEARED = "cleared";
     }

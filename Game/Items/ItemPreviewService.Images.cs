@@ -915,7 +915,7 @@ public sealed unsafe partial class ItemPreviewService
                 continue;
             }
 
-            // CharacterCard.uld 1x coordinates shifted by crop origin (-110, -70) onto a 960x556 canvas.
+            // CharacterCard.uld 1x 坐标经裁剪原点 (-110, -70) 平移后映射到 960x556 画布。
             AddLayer(layers, slots.Backing, -160f, -80f, 1280f, 720f);
             AddLayer(layers, slots.BasePlate != 0 ? slots.BasePlate : DEFAULT_CHARA_CARD_BASE_ICON, 110f, 70f, 740f, 420f);
             AddLayer(layers, slots.PatternOverlay, 110f, 70f, 740f, 420f);
@@ -988,7 +988,7 @@ public sealed unsafe partial class ItemPreviewService
             return;
         }
 
-        // Standard-resolution .tex avoids 14.7 MB uncompressed _hr1 Backing textures at tooltip preview sizes.
+        // 提示框预览尺寸下使用标清 .tex，避免加载 14.7 MB 未压缩的 _hr1 背景纹理。
         layers.Add(new(BuildImageTexturePath(iconID, false), new Vector2(x, y), new Vector2(width, height)));
     }
 

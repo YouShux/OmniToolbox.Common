@@ -88,7 +88,7 @@ internal static class EmbeddedData
             {
                 readRow(row);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is InvalidDataException or KeyNotFoundException or FormatException)
             {
             }
         }

@@ -1,4 +1,4 @@
-using FFXIVClientStructs.FFXIV.Client.Game;
+using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Excel.Sheets;
 using OmenTools.Interop.Game.Lumina;
@@ -10,34 +10,15 @@ public static unsafe class ItemLinkService
     public static bool TryInsert(uint itemID)
     {
         var agent = AgentChatLog.Instance();
-        if (itemID == 0 ||
+        var baseItemID = ItemUtil.GetBaseId(itemID).ItemId;
+        if (baseItemID == 0 ||
             agent == null ||
-            !LuminaGetter.TryGetRow<Item>(itemID, out var item))
+            !LuminaGetter.TryGetRow<Item>(baseItemID, out _))
         {
             return false;
         }
 
-        try
-        {
-            agent->LinkedItem.Clear();
-            agent->LinkedItem.ItemId            = itemID;
-            agent->LinkedItem.Quantity          = 1;
-            agent->LinkedItem.Container         = InventoryType.Invalid;
-            agent->LinkedItem.Slot              = -1;
-            agent->LinkedItem.LinkedItemQuality = item.Rarity;
-            agent->LinkedItemName.SetString(item.Name.ExtractText());
-            agent->ContextItemId = itemID;
-            return agent->InsertTextCommandParam(ITEM_TEXT_COMMAND_PARAM_ID, false);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        agent->LinkItem(itemID);
+        return true;
     }
-
-    #region 常量
-
-    private const uint ITEM_TEXT_COMMAND_PARAM_ID = 1096;
-
-    #endregion
 }

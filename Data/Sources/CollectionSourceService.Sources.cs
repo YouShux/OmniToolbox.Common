@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Frozen;
+using System.IO;
 using System.Text.RegularExpressions;
 using Dalamud.Game.Text.Evaluator;
 using Lumina.Excel.Sheets;
@@ -35,53 +36,63 @@ public sealed partial class CollectionSourceService
         IReadOnlyList<(uint ItemID, uint SourceItemID, uint SourceType)>? preparedRows = null
     )
     {
-        try
+        IReadOnlyList<(uint ItemID, uint SourceItemID, uint SourceType)> rows;
+        if (preparedRows is not null)
         {
-            var rows = preparedRows ?? ReadContainerSourceRows();
-            var containerNames = new Dictionary<uint, string>();
-            foreach (var (itemID, sourceItemID, sourceType) in rows)
+            rows = preparedRows;
+        }
+        else
+        {
+            try
             {
-                if (!containerNames.TryGetValue(sourceItemID, out var containerName))
-                {
-                    if (preparedNames is not null)
-                        containerName = preparedNames.GetValueOrDefault(sourceItemID, FormattableString.Invariant($"#{sourceItemID}"));
-                    else
-                        containerName = itemsByID.TryGetValue(sourceItemID, out var container)
-                            ? container.Name.ExtractText()
-                            : FormattableString.Invariant($"#{sourceItemID}");
-                    containerNames.Add(sourceItemID, containerName);
-                }
-                var category = sourceType switch
-                {
-                    2 or 4 => CollectionSourceCategory.Other,
-                    5 => CollectionSourceCategory.RestorationZone,
-                    3 when itemsByID.TryGetValue(sourceItemID, out var sourceItem) && sourceItem.FilterGroup == 18 =>
-                        CollectionSourceCategory.TreasureHunts,
-                    _ => CollectionSourceCategory.Container
-                };
-                AddSource(itemRows, itemID, new(
-                    category,
-                    sourceItemID,
-                    containerName,
-                    string.Empty)
-                {
-                    IsIdentityFallback = true
-                });
-
-                if (category == CollectionSourceCategory.Container)
-                {
-                    if (!containerDropPools.TryGetValue(sourceItemID, out var pool))
-                    {
-                        pool = [];
-                        containerDropPools.Add(sourceItemID, pool);
-                    }
-
-                    pool.Add(itemID);
-                }
+                rows = ReadContainerSourceRows();
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
+            {
+                return;
             }
         }
-        catch (Exception)
+
+        var containerNames = new Dictionary<uint, string>();
+        foreach (var (itemID, sourceItemID, sourceType) in rows)
         {
+            if (!containerNames.TryGetValue(sourceItemID, out var containerName))
+            {
+                if (preparedNames is not null)
+                    containerName = preparedNames.GetValueOrDefault(sourceItemID, FormattableString.Invariant($"#{sourceItemID}"));
+                else
+                    containerName = itemsByID.TryGetValue(sourceItemID, out var container)
+                        ? container.Name.ExtractText()
+                        : FormattableString.Invariant($"#{sourceItemID}");
+                containerNames.Add(sourceItemID, containerName);
+            }
+            var category = sourceType switch
+            {
+                2 or 4 => CollectionSourceCategory.Other,
+                5 => CollectionSourceCategory.RestorationZone,
+                3 when itemsByID.TryGetValue(sourceItemID, out var sourceItem) && sourceItem.FilterGroup == 18 =>
+                    CollectionSourceCategory.TreasureHunts,
+                _ => CollectionSourceCategory.Container
+            };
+            AddSource(itemRows, itemID, new(
+                category,
+                sourceItemID,
+                containerName,
+                string.Empty)
+            {
+                IsIdentityFallback = true
+            });
+
+            if (category == CollectionSourceCategory.Container)
+            {
+                if (!containerDropPools.TryGetValue(sourceItemID, out var pool))
+                {
+                    pool = [];
+                    containerDropPools.Add(sourceItemID, pool);
+                }
+
+                pool.Add(itemID);
+            }
         }
     }
 

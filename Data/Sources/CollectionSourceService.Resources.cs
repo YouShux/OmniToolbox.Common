@@ -269,18 +269,19 @@ public sealed partial class CollectionSourceService
     private static void AddCurrentMogStationSources(IDictionary<uint, HashSet<CollectionSource>> target)
     {
         var processedItemIDs = new HashSet<uint>();
+        var itemIDs = new HashSet<uint>();
         try
         {
-            var itemIDs = new HashSet<uint>();
             EmbeddedData.ReadRows("StoreItem.csv", csv => itemIDs.Add(csv.GetField<uint>("ItemId")));
-            foreach (var itemID in itemIDs)
-            {
-                if (processedItemIDs.Add(itemID))
-                    AddMogStationSource(target, itemID);
-            }
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
+        }
+
+        foreach (var itemID in itemIDs)
+        {
+            if (processedItemIDs.Add(itemID))
+                AddMogStationSource(target, itemID);
         }
 
         if (DalamudServices.DataManager.GetSubrowExcelSheet<FittingShopCategoryItem>() is { } categoryItems)

@@ -117,14 +117,12 @@ public sealed partial class CollectionSourceService
                     dependencies));
             Interlocked.Increment(ref revision);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
         catch (OperationCanceledException)
         {
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            DalamudServices.PluginLog.Warning(exception, "[CollectionSourceService] 构建兑换来源分类索引失败。");
         }
         finally
         {

@@ -1,26 +1,14 @@
 using Dalamud.Hooking;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game;
-using OmenTools.Interop.Game.Models;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.Tooltips;
 
 public sealed unsafe class ItemTooltipInventoryContext(HookRegistry hookRegistry) : IDisposable
 {
-    private static readonly CompSig HoveredItemSignature = new(
-        "E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 48 89 9C 24 ?? ?? ?? ?? 4C 89 A4 24");
-    private delegate byte AgentItemDetailOnItemHovered
-    (
-        void* agent,
-        void* source,
-        void* context,
-        void* owner,
-        uint  type,
-        uint  index,
-        int*  itemData
-    );
-    private Hook<AgentItemDetailOnItemHovered>? HoveredItemHook;
+    private Hook<AgentItemDetail.Delegates.OnItemHovered>? HoveredItemHook;
 
     private InventoryItem hoveredItem;
     private int           leaseCount;
@@ -31,9 +19,9 @@ public sealed unsafe class ItemTooltipInventoryContext(HookRegistry hookRegistry
         ObjectDisposedException.ThrowIf(disposed, this);
         if (leaseCount == 0)
         {
-            HoveredItemHook = hookRegistry.Register(
-                HoveredItemSignature,
-                (AgentItemDetailOnItemHovered)OnItemHovered);
+            HoveredItemHook = hookRegistry.Register<AgentItemDetail.Delegates.OnItemHovered>(
+                (nint)AgentItemDetail.MemberFunctionPointers.OnItemHovered,
+                OnItemHovered);
         }
 
         leaseCount++;
@@ -62,19 +50,19 @@ public sealed unsafe class ItemTooltipInventoryContext(HookRegistry hookRegistry
         ReleaseHook();
     }
 
-    private byte OnItemHovered
+    private bool OnItemHovered
     (
-        void* agent,
-        void* source,
-        void* context,
-        void* owner,
-        uint  type,
-        uint  index,
-        int*  itemData
+        AgentItemDetail* agent,
+        InventoryItem**  outItem,
+        InventoryType*   container,
+        short*           slot,
+        uint             itemID,
+        uint             rowIDOrIndex,
+        InventoryItem*   item
     )
     {
-        var result = HoveredItemHook!.Original(agent, source, context, owner, type, index, itemData);
-        hoveredItem = itemData == null ? default : *(InventoryItem*)itemData;
+        var result = HoveredItemHook!.Original(agent, outItem, container, slot, itemID, rowIDOrIndex, item);
+        hoveredItem = item == null ? default : *item;
         return result;
     }
 

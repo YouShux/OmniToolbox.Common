@@ -81,24 +81,6 @@ public class AddonController<T> : IDisposable, IAsyncDisposable where T : unmana
         isEnabled = true;
     }
 
-    public async Task EnableAsync()
-    {
-        if (isEnabled)
-            return;
-
-        RegisterListeners();
-        await DalamudServices.Framework.RunOnFrameworkThread(() =>
-        {
-            unsafe
-            {
-                var addon = AddonPointer;
-                if (addon is not null)
-                    OnPostSetup?.Invoke(addon);
-            }
-        }).ConfigureAwait(false);
-        isEnabled = true;
-    }
-
     public unsafe void Disable()
     {
         ThreadSafety.AssertMainThread();

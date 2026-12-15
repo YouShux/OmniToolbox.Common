@@ -553,32 +553,6 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
         return true;
     }
 
-    public bool IsHairstylePreviewApplied(uint hairstyleID)
-    {
-        var character = CanUseDirectPreview() ? GetLocalCharacter() : null;
-        return character != null &&
-               previewHairstyleID == hairstyleID &&
-               previewHairstyleFeatureID == character->DrawData.CustomizeData.Hairstyle;
-    }
-
-    public bool RestoreHairstylePreview()
-    {
-        if (!originalHairAppearance.HasValue)
-        {
-            return true;
-        }
-
-        if (!TryGetLocalCharacterForPreview(out var character))
-        {
-            return false;
-        }
-
-        ApplyHairstyle(character, originalHairAppearance.Value.Hairstyle);
-        previewHairstyleID        = null;
-        previewHairstyleFeatureID = null;
-        return true;
-    }
-
     public bool PreviewHairAppearance
     (
         uint  hairstyleID,

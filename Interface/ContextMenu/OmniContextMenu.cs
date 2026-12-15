@@ -1,10 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using Dalamud.Game.Text;
+using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Text.ReadOnly;
 using OmenTools.Dalamud.Services.Game.Object.Abstractions.ObjectKinds;
+using OmenTools.Extensions;
 using OmenTools.Info.Game.Data;
+using OmenTools.Interop.Game.Lumina;
 using OmenTools.OmenService;
 using OmniToolbox.Config;
 
@@ -90,6 +93,98 @@ internal static class OmniContextMenu
         return true;
     }
 
+    public static unsafe bool TryResolveOtherPlayer
+    (
+        ContextMenuOpenedArgs args,
+        ulong                 ownerContentID,
+        out string            playerName,
+        out ushort            worldID,
+        bool                  includePartyList = false
+    )
+    {
+        playerName = string.Empty;
+        worldID    = 0;
+
+        if (args.DefaultAgentContext == null)
+            return false;
+
+        var addonName = args.Addon == null ? null : args.Addon->NameString;
+        if (!IsSupportedPlayerContextAddon(addonName, includePartyList))
+            return false;
+
+        if (IsChatLogAddon(addonName) && IsChatTabMenu(args.DefaultAgentContext))
+            return false;
+
+        if (!TryGetTargetPlayer(args, out var targetPlayer) ||
+            targetPlayer.IsLocalPlayer ||
+            (targetPlayer.ContentID != 0 && targetPlayer.ContentID == ownerContentID))
+            return false;
+
+        playerName = targetPlayer.Name;
+        worldID    = (ushort)targetPlayer.HomeWorldID;
+        if (DalamudServices.ObjectTable.LocalPlayer is { } localPlayer &&
+            localPlayer.HomeWorld.RowId == worldID &&
+            string.Equals(localPlayer.Name, playerName, StringComparison.Ordinal))
+            return false;
+
+        return true;
+    }
+
+    public static ReadOnlySeString BuildPlayerLinkSeString
+    (
+        string playerName,
+        ushort worldID
+    )
+    {
+        var worldName = LuminaWrapper.GetWorldName(worldID);
+        if (string.IsNullOrWhiteSpace(worldName))
+        {
+            using var fallback = new RentedSeStringBuilder();
+            return fallback.Builder.Append($"{playerName} (#{worldID})").ToReadOnlySeString();
+        }
+
+        using var display = new RentedSeStringBuilder();
+        display.Builder
+            .Append(playerName)
+            .AppendIcon((uint)BitmapFontIcon.CrossWorld)
+            .Append(worldName);
+        return ReadOnlySeString.CreatePlayerLink(playerName, worldID, display.ToReadOnlySeString());
+    }
+
+    private static bool IsSupportedPlayerContextAddon
+    (
+        string? addonName,
+        bool    includePartyList
+    ) =>
+        addonName is null or
+            "_TargetInfo" or
+            "_TargetInfoMainTarget" or
+            "_TargetInfoTargetTarget" or
+            "_FocusTargetInfo" or
+            "ChatLog" or
+            "ChatLogPanel_0" or
+            "ChatLogPanel_1" or
+            "ChatLogPanel_2" or
+            "ChatLogPanel_3" ||
+        (includePartyList && addonName == "_PartyList");
+
+    private static bool IsChatLogAddon(string? addonName) =>
+        addonName is "ChatLog" or
+            "ChatLogPanel_0" or
+            "ChatLogPanel_1" or
+            "ChatLogPanel_2" or
+            "ChatLogPanel_3";
+
+    private static unsafe bool IsChatTabMenu(AgentContext* agentContext)
+    {
+        var contextMenu = agentContext->CurrentContextMenu;
+        if (contextMenu == null || contextMenu->EventParams[0].Int <= 0)
+            return false;
+
+        var firstText = contextMenu->EventParams[8].GetValueAsString();
+        return firstText.Equals(LuminaWrapper.GetAddonText(ADDON_TEXT_LOG_FILTERS), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static ReadOnlySeString CreatePrefix()
     {
         using var prefix = new RentedSeStringBuilder();
@@ -97,4 +192,6 @@ internal static class OmniContextMenu
             .Append($"{(char)SeIconChar.BoxedLetterO}{(char)SeIconChar.BoxedLetterT}")
             .PopColorType().ToReadOnlySeString();
     }
+
+    private const uint ADDON_TEXT_LOG_FILTERS = 370;
 }

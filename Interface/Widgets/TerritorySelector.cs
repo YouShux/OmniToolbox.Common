@@ -1,26 +1,13 @@
 using System.Globalization;
-using Lumina.Excel.Sheets;
-using OmenTools;
-using OmenTools.Interop.Game.Lumina;
 using OmniToolbox.UI.Theme;
 using OmniToolbox.UI.Widgets;
-using TreeTools.Text;
 using TreeTools.UI;
 
 namespace OmniToolbox.UI.Controls;
 
 public sealed class TerritorySelector
 {
-    private static readonly List<TerritoryOption> TerritoryOptions       = [];
-    private static readonly HashSet<uint>         TerritoryOptionIDs     = [];
-    private static bool                           TerritoryOptionsLoaded;
-
-    internal static void ClearDisplayCaches()
-    {
-        TerritoryOptions.Clear();
-        TerritoryOptionIDs.Clear();
-        TerritoryOptionsLoaded = false;
-    }
+    internal static void ClearDisplayCaches() => TerritoryCatalog.ClearCache();
 
     private readonly string                                                                                 id;
     private readonly string searchID;
@@ -34,6 +21,7 @@ public sealed class TerritorySelector
     private readonly List<TerritoryOption>                                                                  visibleTerritoryOptions = [];
     private string                                                                                          search                  = string.Empty;
     private string?                                                                                         visibleQuery;
+    private long                                                                                            visibleCatalogRevision  = -1;
     private readonly HashSet<uint>                                                                          visibleSelection        = [];
     private (float MapWidth, float RegionWidth, float BaseHeight, float FontSize, nint Font, float Height)? estimatedLayout;
     private (float MapWidth, float RegionWidth, float BaseHeight, float FontSize, nint Font, float Height)? actualLayout;
@@ -59,9 +47,8 @@ public sealed class TerritorySelector
         string        emptyText
     )
     {
-        EnsureTerritoryOptions();
-        var changed = TerritoryOptionIDs.Count > 0 &&
-                      selectedTerritoryIds.RemoveWhere(territoryID => !TerritoryOptionIDs.Contains(territoryID)) > 0;
+        var changed = TerritoryCatalog.Count > 0 &&
+                      selectedTerritoryIds.RemoveWhere(static territoryID => !TerritoryCatalog.Contains(territoryID)) > 0;
         var displayHeaderKey = (selectedTerritoryIds.Count, OmniLoc.Revision, CultureInfo.CurrentCulture.Name);
         if (headerKey != displayHeaderKey)
         {
@@ -176,7 +163,8 @@ public sealed class TerritorySelector
         OmniControls.BeginTableHeaderRow();
         ImGui.TableNextColumn();
         ImGui.TableSetBgColor(ImGuiTableBgTarget.CellBg, ImGui.GetColorU32(ImGuiCol.TableHeaderBg));
-        var selectAll = TerritoryOptions.Count > 0 && selectedTerritoryIds.Count == TerritoryOptions.Count;
+        var allOptions = TerritoryCatalog.GetOptions();
+        var selectAll = allOptions.Count > 0 && selectedTerritoryIds.Count == allOptions.Count;
         if (!detailLayout)
             OmniControls.CenterTableItem(new Vector2(checkWidth), OmniTheme.SmallButtonSize().Y);
         var changed = false;
@@ -184,7 +172,7 @@ public sealed class TerritorySelector
         {
             if (selectAll)
             {
-                foreach (var option in TerritoryOptions)
+                foreach (var option in allOptions)
                 {
                     selectedTerritoryIds.Add(option.ID);
                 }
@@ -287,7 +275,10 @@ public sealed class TerritorySelector
         string        query
     )
     {
-        if (visibleQuery == query && visibleSelection.SetEquals(selectedTerritoryIds))
+        var catalogRevision = TerritoryCatalog.CacheRevision;
+        if (visibleCatalogRevision == catalogRevision &&
+            visibleQuery == query &&
+            visibleSelection.SetEquals(selectedTerritoryIds))
             return visibleTerritoryOptions;
 
         visibleQuery = query;
@@ -295,26 +286,8 @@ public sealed class TerritorySelector
         visibleSelection.UnionWith(selectedTerritoryIds);
         estimatedLayout = actualLayout = null;
         detailLayoutKey = null;
-        visibleTerritoryOptions.Clear();
-        var exactID = uint.TryParse(query, out var parsedId) ? parsedId : 0;
-        foreach (var option in TerritoryOptions)
-        {
-            if (exactID != 0
-                ? option.ID != exactID
-                : query.Length > 0 && !option.SearchText.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            visibleTerritoryOptions.Add(option);
-        }
-
-        visibleTerritoryOptions.Sort((left, right) =>
-        {
-            var selectedComparison = selectedTerritoryIds.Contains(right.ID)
-                .CompareTo(selectedTerritoryIds.Contains(left.ID));
-            return selectedComparison != 0 ? selectedComparison : left.ID.CompareTo(right.ID);
-        });
+        TerritoryCatalog.GetVisibleTerritories(query, selectedTerritoryIds, visibleTerritoryOptions);
+        visibleCatalogRevision = TerritoryCatalog.CacheRevision;
         return visibleTerritoryOptions;
     }
 
@@ -341,81 +314,5 @@ public sealed class TerritorySelector
         }
         cached = (mapWidth, regionWidth, baseHeight, fontSize, font, height);
         return height;
-    }
-
-    private static void EnsureTerritoryOptions()
-    {
-        if (TerritoryOptionsLoaded)
-        {
-            return;
-        }
-
-        TerritoryOptionsLoaded = true;
-        foreach (var territory in LuminaGetter.Get<TerritoryType>())
-        {
-            if (territory.RowId == 0)
-            {
-                continue;
-            }
-
-            var name = territory.PlaceName.ValueNullable?.Name.ToString().Trim();
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                name = territory.Name.ToString().Trim();
-            }
-
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            var regionName = territory.PlaceNameRegion.ValueNullable?.Name.ToString() ?? string.Empty;
-            var zoneName = territory.PlaceNameZone.ValueNullable?.Name.ToString() ?? string.Empty;
-            var region = BuildRegionText(regionName, zoneName);
-            TerritoryOptions.Add(new(
-                territory.RowId,
-                name,
-                region,
-                SearchText.Build(
-                    territory.RowId.ToString(),
-                    name,
-                    territory.Name.ToString(),
-                    region,
-                    regionName,
-                    zoneName,
-                    territory.ContentFinderCondition.ValueNullable?.Name.ToString() ?? string.Empty)));
-            TerritoryOptionIDs.Add(territory.RowId);
-        }
-
-        TerritoryOptions.Sort(static (left, right) => left.ID.CompareTo(right.ID));
-    }
-
-    private static string BuildRegionText
-    (
-        string regionName,
-        string zoneName
-    )
-    {
-        regionName = regionName.Trim();
-        zoneName   = zoneName.Trim();
-        if (regionName.Length == 0)
-        {
-            return zoneName;
-        }
-
-        return zoneName.Length == 0 || string.Equals(regionName, zoneName, StringComparison.Ordinal)
-            ? regionName
-            : $"{regionName} / {zoneName}";
-    }
-
-    private readonly record struct TerritoryOption
-    (
-        uint   ID,
-        string Name,
-        string Region,
-        string SearchText
-    )
-    {
-        internal string IDText { get; } = ID.ToString();
     }
 }

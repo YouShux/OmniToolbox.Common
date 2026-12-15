@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.IO;
 using System.Text.RegularExpressions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -114,15 +115,6 @@ public static unsafe partial class ItemTaskUsageService
 
         EnsureBuilt();
         return usagesByItem!.TryGetValue(itemID, out var list) ? list : Array.Empty<ItemTaskUsage>();
-    }
-
-    public static bool HasUsages(uint itemID)
-    {
-        if (itemID == 0)
-            return false;
-
-        EnsureBuilt();
-        return usagesByItem!.ContainsKey(itemID);
     }
 
     public static ItemTaskUsageStatus GetLiveStatus
@@ -1013,9 +1005,18 @@ public static unsafe partial class ItemTaskUsageService
 
         // 1. 优先载入 TreeTools 预构建静态任务表（quest-turnins.msgpack），提供精确的数量/HQ（若有）
         var prebuiltPairs = new HashSet<(uint ItemID, uint QuestID)>();
+        QuestTurnInData? prebuilt = null;
         try
         {
-            var prebuilt = EmbeddedData.GetQuestTurnIns();
+            prebuilt = EmbeddedData.GetQuestTurnIns();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
+        {
+            // 若预构建包异常，继续执行下方实时 EXD 兜底扫描保证不缺失数据。
+        }
+
+        if (prebuilt is not null)
+        {
             for (var index = 0; index < prebuilt.Items.Length; index++)
             {
                 var row = prebuilt.Items[index];
@@ -1025,10 +1026,6 @@ public static unsafe partial class ItemTaskUsageService
                 if (AddQuestUsage(map, dedup, row.ItemID, quest, (int)row.Quantity, row.IsHQ != 0))
                     prebuiltPairs.Add((row.ItemID, row.QuestID));
             }
-        }
-        catch
-        {
-            // 若预构建包异常，继续执行下方实时 EXD 兜底扫描保证不缺失数据。
         }
 
         // 2. 自动读取客户端最新 EXD Quest 表补全静态表尚未收录的新版本任务（免维护自动更新）

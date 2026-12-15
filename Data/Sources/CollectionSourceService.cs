@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -358,9 +359,6 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
             {
                 await exchangeCategoryTask.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (categoryBuildCancellation.IsCancellationRequested)
-            {
-            }
             finally
             {
                 categoryBuildCancellation.Dispose();
@@ -430,7 +428,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
             foreach (var row in containerRows)
                 itemIDs.Add(row.SourceItemID);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
         {
         }
 

@@ -56,7 +56,10 @@ public static class OmniLoc
         foreach (var source in OfficialSources)
             source.SetActiveLanguage(value);
         if (Interlocked.Exchange(ref Language, (int)value) != (int)value)
+        {
+            Controls.TerritoryCatalog.ClearCache();
             NotifyChanged();
+        }
     }
 
     public static bool IsComplete(UILanguage value)

@@ -128,7 +128,6 @@ internal sealed class GameDataCSV(string[] header, IReadOnlyList<GameDataCSV.Row
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Skip blank lines and optional '#' comment lines at record start.
             if (content[pos] is '\r' or '\n')
             {
                 pos = ConsumeLineEnding(content, pos);

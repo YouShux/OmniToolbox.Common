@@ -7,13 +7,6 @@ namespace OmniToolbox.NativeUI;
 
 public static class NativeNodeTooltip
 {
-    public static void SetTextTooltip
-    (
-        this NodeBase    node,
-        ReadOnlySeString tooltip
-    ) =>
-        node.TextTooltip = tooltip;
-
     public static unsafe void ShowAnchoredTextTooltip
     (
         this NodeBase    node,
