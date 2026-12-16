@@ -37,43 +37,81 @@ internal static class PluginIconResolver
         .GetMethod("TryGetIcon", INSTANCE_MEMBER_FLAGS);
     private static readonly MethodInfo?                                  GetPluginIconURLMethod   = ImageCache?.GetType()
         .GetMethod("GetPluginIconUrl", INSTANCE_MEMBER_FLAGS);
-    private static readonly byte[]                                       PNGSignature             = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    private static readonly string[]                                     LocalIconNames           = ["icon.png", "icon.jpg", "icon.jpeg", "icon.webp", "icon.bmp"];
-    private static readonly Dictionary<(Guid ID, string Name, Version Version), ISharedImmediateTexture?> LocalTextures = [];
-    private static readonly Dictionary<(Guid ID, string Name, Version Version), ISharedImmediateTexture>  FastIcons     = [];
-    private static readonly Dictionary<string, CachedIcon>                                                CachedIcons   = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<(string Source, string InternalName), string>                      RemoteIconURLs = [];
-    private static readonly Dictionary<string, string>                                                    Prefixes       = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string>                                                    DiskFilesByPrefix = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly SemaphoreSlim                                                                 DownloadSemaphore = new(6, 6);
-    private static readonly string                                                                        CacheDirectory    =
+    private static readonly byte[]                                                     PNGSignature           = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private static readonly string[]                                                   LocalIconNames         = ["icon.png", "icon.jpg", "icon.jpeg", "icon.webp", "icon.bmp"];
+    private static readonly Dictionary<LocalPluginKey, ISharedImmediateTexture?>       LocalTextures          = [];
+    private static readonly HashSet<LocalPluginKey>                                    LocalProbesInFlight    = [];
+    private static readonly Dictionary<IconSlotKey, ResolvedIconSlot>                  ResolvedSlots          = [];
+    private static readonly Dictionary<string, CachedIcon>                             CachedIcons            = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string>                                 Prefixes               = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, string>                                 DiskFilesByPrefix      = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<(LocalPluginKey Key, string Prefix, string? Path)>    PendingLocalProbes     = [];
+    private static readonly object                                                     PendingLock            = new();
+    private static readonly SemaphoreSlim                                              DownloadSemaphore      = new(6, 6);
+    private static readonly string                                                     CacheDirectory         =
         OmniStoragePaths.GetCacheDirectory(DalamudServices.PluginInterface.GetPluginConfigDirectory(), "PluginIcons");
-    private static readonly FeatureLifetime                                                               CacheLifetime     = new();
-    private static Guid?                                                                                  PNGContainerGUID;
-    private static int                                                                                    RemoteIconsDirty      = 1;
-    private static int                                                                                    InstalledPluginsDirty;
-    private static int                                                                                    PruneScheduled;
-    private static bool                                                                                   DiskIndexed;
-    private static bool                                                                                   InitialPrunePending;
+    private static readonly FeatureLifetime                                            CacheLifetime          = new();
+    private static Dictionary<(string Source, string InternalName), string>            RemoteIconURLs         = [];
+    private static DiskIndexResult?                                                    PendingDiskIndex;
+    private static PruneResult?                                                        PendingPrune;
+    private static Dictionary<(string Source, string InternalName), string>?           PendingRemoteIconURLs;
+    private static bool                                                                PendingRemoteRetry;
+    private static Type?                                                               SourceRepoOwnerType;
+    private static PropertyInfo?                                                       SourceRepoProperty;
+    private static Type?                                                               RepositoryOwnerType;
+    private static PropertyInfo?                                                       IsThirdPartyProperty;
+    private static PropertyInfo?                                                       PluginMasterURLProperty;
+    private static Guid?                                                               PNGContainerGUID;
+    private static int                                                                 HasPendingWork;
+    private static int                                                                 DiskIndexState;
+    private static int                                                                 RemoteIconsDirty       = 1;
+    private static int                                                                 RemoteRefreshInFlight;
+    private static int                                                                 InstalledPluginsDirty;
+    private static int                                                                 PruneScheduled;
+    private static int                                                                 PruneInFlight;
+    private static long                                                                NextRemoteRefreshTick;
+    private static bool                                                                InitialPrunePending;
+    private static bool                                                                PrunePending;
 
     static PluginIconResolver()
     {
         CacheLifetime.Add(() =>
         {
-            FastIcons.Clear();
+            ResolvedSlots.Clear();
             CachedIcons.Clear();
             LocalTextures.Clear();
-            RemoteIconURLs.Clear();
+            LocalProbesInFlight.Clear();
+            RemoteIconURLs = [];
             Prefixes.Clear();
             DiskFilesByPrefix.Clear();
-            DiskIndexed         = false;
-            InitialPrunePending = false;
+            lock (PendingLock)
+            {
+                PendingDiskIndex      = null;
+                PendingPrune          = null;
+                PendingRemoteIconURLs = null;
+                PendingRemoteRetry    = false;
+                PendingLocalProbes.Clear();
+            }
+            Interlocked.Exchange(ref HasPendingWork, 0);
+            Interlocked.Exchange(ref DiskIndexState, 0);
+            Interlocked.Exchange(ref RemoteIconsDirty, 1);
+            Interlocked.Exchange(ref RemoteRefreshInFlight, 0);
+            Interlocked.Exchange(ref InstalledPluginsDirty, 0);
+            Interlocked.Exchange(ref PruneScheduled, 0);
+            Interlocked.Exchange(ref PruneInFlight, 0);
+            NextRemoteRefreshTick = 0;
+            InitialPrunePending   = false;
+            PrunePending          = false;
         });
 
         if (AvailablePluginsProperty is not null &&
             PluginManager?.GetType().GetEvent("OnAvailablePluginsChanged", INSTANCE_MEMBER_FLAGS) is { } availableChanged)
         {
-            Action handler = () => Interlocked.Exchange(ref RemoteIconsDirty, 1);
+            Action handler = () =>
+            {
+                Interlocked.Exchange(ref RemoteIconsDirty, 1);
+                Interlocked.Exchange(ref InstalledPluginsDirty, 1);
+            };
             availableChanged.AddEventHandler(PluginManager, handler);
             CacheLifetime.OnStopping(() => availableChanged.RemoveEventHandler(PluginManager, handler));
         }
@@ -107,127 +145,237 @@ internal static class PluginIconResolver
         if (CacheLifetime.IsStopping)
             return null;
 
-        if (Interlocked.Exchange(ref InstalledPluginsDirty, 0) != 0)
-            FastIcons.Clear();
+        if (Volatile.Read(ref HasPendingWork) != 0)
+            ApplyPendingWork();
 
-        if (plugin is not null && officialURL is null && Volatile.Read(ref RemoteIconsDirty) == 0)
+        if (Interlocked.Exchange(ref InstalledPluginsDirty, 0) != 0)
+            ResolvedSlots.Clear();
+
+        if (InitialPrunePending && Volatile.Read(ref DiskIndexState) == 2 && IsPluginsReady())
         {
-            var fastKey = (plugin.Manifest.WorkingPluginId, plugin.InternalName, plugin.Version);
-            if (FastIcons.TryGetValue(fastKey, out var fastTexture))
+            InitialPrunePending = false;
+            StartPruneOnMainThread();
+        }
+
+        var resolvedName = plugin?.InternalName ?? internalName;
+        if (string.IsNullOrWhiteSpace(resolvedName))
+            return null;
+
+        var slotKey = plugin is not null
+            ? new IconSlotKey(plugin.Manifest.WorkingPluginId, resolvedName, plugin.Version, officialURL)
+            : new IconSlotKey(Guid.Empty, resolvedName, null, officialURL);
+
+        if (ResolvedSlots.TryGetValue(slotKey, out var existingSlot))
+        {
+            if (TryResolveFromSlot(slotKey, existingSlot, plugin, out var cachedWrap))
+                return cachedWrap;
+        }
+
+        if (Volatile.Read(ref DiskIndexState) != 2)
+        {
+            StartDiskIndexIfNeeded();
+            if (plugin is not null)
             {
-                if (fastTexture.TryGetWrap(out var fastWrap, out var fastError) && IsUsableTexture(fastWrap))
-                    return fastWrap;
-                if (fastError is null && fastWrap is null)
-                    return null;
-                FastIcons.Remove(fastKey);
+                var earlyLocalKey = new LocalPluginKey(plugin.Manifest.WorkingPluginId, resolvedName, plugin.Version);
+                if (LocalTextures.TryGetValue(earlyLocalKey, out var earlyLocal) && earlyLocal is not null)
+                {
+                    TryResolveLocalTexture(slotKey, earlyLocalKey, earlyLocal, out var earlyWrap);
+                    return earlyWrap;
+                }
             }
+            return null;
         }
 
         if (plugin is not null)
         {
-            internalName = plugin.InternalName;
-            var localKey = (plugin.Manifest.WorkingPluginId, internalName, plugin.Version);
+            var localKey = new LocalPluginKey(plugin.Manifest.WorkingPluginId, resolvedName, plugin.Version);
             if (!LocalTextures.TryGetValue(localKey, out var localTexture))
             {
-                var path = FindLocalIconPath(plugin);
-                localTexture = path is null ? null : DalamudServices.TextureProvider.GetFromFile(path);
-                LocalTextures.Add(localKey, localTexture);
-                if (localTexture is not null && DiskIndexed && DiskFilesByPrefix.Remove(GetPrefix(internalName), out var obsoletePath))
-                    QueueDeleteFiles([obsoletePath]);
+                var directory = GetPluginDirectory(plugin);
+                if (directory is null)
+                {
+                    LocalTextures.Add(localKey, null);
+                }
+                else
+                {
+                    QueueLocalIconProbe(localKey, GetPrefix(resolvedName), directory);
+                    return null;
+                }
             }
             if (localTexture is not null)
             {
-                if (localTexture.TryGetWrap(out var wrap, out var error) && IsUsableTexture(wrap))
-                {
-                    if (officialURL is null)
-                        FastIcons[localKey] = localTexture;
-                    return wrap;
-                }
-                if (error is null && wrap is null)
-                    return null;
-                LocalTextures[localKey] = null;
+                if (TryResolveLocalTexture(slotKey, localKey, localTexture, out var localWrap))
+                    return localWrap;
             }
         }
 
-        if (string.IsNullOrWhiteSpace(internalName))
-            return null;
-
-        EnsureDiskIndex();
-        if (InitialPrunePending && IsPluginsReady())
-        {
-            InitialPrunePending = false;
-            PruneUninstalledAndLocalPlugins();
-        }
-
         var normalizedOfficialURL = TryNormalizeHTTPURL(officialURL, out var validOfficialURL) ? validOfficialURL : null;
-        var url = plugin is not null ? GetIconURL(plugin) ?? normalizedOfficialURL : normalizedOfficialURL;
-        var prefix = GetPrefix(internalName);
+        var waitingForRemote = false;
+        var url = plugin is not null ? GetIconURL(plugin, out waitingForRemote) ?? normalizedOfficialURL : normalizedOfficialURL;
+        var prefix = GetPrefix(resolvedName);
         var existingDiskPath = DiskFilesByPrefix.GetValueOrDefault(prefix);
 
         string targetPath;
+        string? legacyMigrationSource = null;
         if (url is not null)
         {
-            targetPath = BuildCachePath(prefix, $"{internalName}\0{url}");
-            TryMigrateLegacyVersionCache(prefix, internalName, url, plugin?.Version, targetPath);
+            targetPath = BuildCachePath(prefix, $"{resolvedName}\0{url}");
+            if (existingDiskPath is not null &&
+                !string.Equals(existingDiskPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
+                plugin?.Version is { } version)
+            {
+                var legacyPath = BuildCachePath(prefix, $"{resolvedName}\0{version}\0{url}");
+                if (string.Equals(existingDiskPath, legacyPath, StringComparison.OrdinalIgnoreCase))
+                    legacyMigrationSource = existingDiskPath;
+            }
         }
         else if (plugin is null)
         {
+            ResolvedSlots[slotKey] = new();
             return null;
         }
-        else if (existingDiskPath is not null && File.Exists(existingDiskPath))
+        else if (existingDiskPath is not null)
         {
             targetPath = existingDiskPath;
         }
         else
         {
             var fallbackSource = $"{plugin.Manifest.WorkingPluginId}\0{plugin.Manifest.InstalledFromUrl}\0{plugin.Manifest.Dip17Channel}";
-            targetPath = BuildCachePath(prefix, $"{internalName}\0{fallbackSource}");
+            targetPath = BuildCachePath(prefix, $"{resolvedName}\0{fallbackSource}");
         }
 
         if (!CachedIcons.TryGetValue(targetPath, out var cached))
         {
             cached = new(targetPath, prefix, plugin is null && officialURL is not null);
             CachedIcons.Add(targetPath, cached);
-            if (File.Exists(targetPath))
+            if (existingDiskPath is not null &&
+                string.Equals(existingDiskPath, targetPath, StringComparison.OrdinalIgnoreCase))
             {
                 cached.Texture = DalamudServices.TextureProvider.GetFromFile(targetPath);
                 RecordActiveDiskPath(prefix, targetPath, scanDirectory: false);
             }
-            else if (existingDiskPath is not null &&
-                     !string.Equals(existingDiskPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
-                     File.Exists(existingDiskPath))
+            else if (existingDiskPath is not null)
             {
                 cached.FallbackTexture = DalamudServices.TextureProvider.GetFromFile(existingDiskPath);
+                if (legacyMigrationSource is not null)
+                {
+                    cached.SaveTask = MigrateLegacyIconAsync(legacyMigrationSource, targetPath, cached, CacheLifetime.CancellationToken);
+                    CacheLifetime.Track(cached.SaveTask);
+                }
             }
         }
 
+        var slot = new ResolvedIconSlot
+        {
+            Cached           = cached,
+            URL              = url,
+            WaitingForRemote = waitingForRemote
+        };
+        ResolvedSlots[slotKey] = slot;
+        return ResolveFromCachedIcon(cached, url, waitingForRemote, plugin);
+    }
+
+    internal static ValueTask DisposeAsync() => CacheLifetime.DisposeAsync();
+
+    private static bool TryResolveFromSlot
+    (
+        IconSlotKey              slotKey,
+        ResolvedIconSlot         slot,
+        IExposedPlugin?          plugin,
+        out IDalamudTextureWrap? wrap
+    )
+    {
+        if (slot.LocalTexture is { } localTexture)
+        {
+            if (localTexture.TryGetWrap(out var localWrap, out var localError) && IsUsableTexture(localWrap))
+            {
+                wrap = localWrap;
+                return true;
+            }
+            if (localError is null && localWrap is null)
+            {
+                wrap = null;
+                return true;
+            }
+            if (plugin is not null)
+                LocalTextures[new LocalPluginKey(plugin.Manifest.WorkingPluginId, plugin.InternalName, plugin.Version)] = null;
+            ResolvedSlots.Remove(slotKey);
+            wrap = null;
+            return false;
+        }
+
+        if (slot.Cached is { } cached)
+        {
+            if (cached.Evicted)
+            {
+                ResolvedSlots.Remove(slotKey);
+                wrap = null;
+                return false;
+            }
+            wrap = ResolveFromCachedIcon(cached, slot.URL, slot.WaitingForRemote, plugin);
+            return true;
+        }
+
+        wrap = null;
+        return true;
+    }
+
+    private static bool TryResolveLocalTexture
+    (
+        IconSlotKey              slotKey,
+        LocalPluginKey           localKey,
+        ISharedImmediateTexture  localTexture,
+        out IDalamudTextureWrap? wrap
+    )
+    {
+        if (localTexture.TryGetWrap(out var localWrap, out var error) && IsUsableTexture(localWrap))
+        {
+            ResolvedSlots[slotKey] = new() { LocalTexture = localTexture };
+            wrap                   = localWrap;
+            return true;
+        }
+        if (error is null && localWrap is null)
+        {
+            ResolvedSlots[slotKey] = new() { LocalTexture = localTexture };
+            wrap                   = null;
+            return true;
+        }
+        LocalTextures[localKey] = null;
+        wrap                    = null;
+        return false;
+    }
+
+    private static IDalamudTextureWrap? ResolveFromCachedIcon
+    (
+        CachedIcon      cached,
+        string?         url,
+        bool            waitingForRemote,
+        IExposedPlugin? plugin
+    )
+    {
         if (cached.SaveTask is { IsCompleted: true } saveTask)
         {
             cached.SaveTask = null;
-            if (saveTask.IsCompletedSuccessfully && saveTask.Result && !cached.Evicted && File.Exists(cached.Path))
+            if (saveTask.IsCompletedSuccessfully && saveTask.Result && !cached.Evicted)
             {
                 DalamudServices.TextureSubstitution.InvalidatePaths([cached.Path]);
                 cached.Texture         = DalamudServices.TextureProvider.GetFromFile(cached.Path);
                 cached.FallbackTexture = null;
-                RecordActiveDiskPath(prefix, cached.Path, scanDirectory: true);
+                RecordActiveDiskPath(cached.Prefix, cached.Path, scanDirectory: true);
             }
         }
 
         if (cached.Texture is { } texture)
         {
             if (texture.TryGetWrap(out var wrap, out var error) && IsUsableTexture(wrap))
-            {
-                if (plugin is not null && officialURL is null && Volatile.Read(ref RemoteIconsDirty) == 0)
-                    FastIcons[(plugin.Manifest.WorkingPluginId, plugin.InternalName, plugin.Version)] = texture;
                 return wrap;
-            }
             if (error is null && wrap is null)
                 return null;
 
             cached.Texture = null;
-            if (DiskFilesByPrefix.TryGetValue(prefix, out var recorded) &&
+            if (DiskFilesByPrefix.TryGetValue(cached.Prefix, out var recorded) &&
                 string.Equals(recorded, cached.Path, StringComparison.OrdinalIgnoreCase))
-                DiskFilesByPrefix.Remove(prefix);
+                DiskFilesByPrefix.Remove(cached.Prefix);
             QueueDeleteFiles([cached.Path]);
         }
 
@@ -240,7 +388,8 @@ internal static class PluginIconResolver
                 CacheLifetime.Track(cached.SaveTask);
             }
         }
-        else if (plugin is not null && cached.SaveTask is null && Environment.TickCount64 >= cached.NextHostLookup &&
+        else if (plugin is not null && !waitingForRemote && cached.SaveTask is null &&
+                 Environment.TickCount64 >= cached.NextHostLookup &&
                  LocalPluginField?.GetValue(plugin) is { } localPlugin && TryGetIconMethod is not null)
         {
             IDalamudTextureWrap? resolved = null;
@@ -252,13 +401,15 @@ internal static class PluginIconResolver
             }
             catch (TargetInvocationException ex)
             {
-                cached.NextHostLookup = Environment.TickCount64 + 60_000;
+                cached.HostLookupBackoffMilliseconds = 60_000;
+                cached.NextHostLookup                = Environment.TickCount64 + 60_000;
                 DLog.Debug($"Failed to read the Dalamud icon for {plugin.InternalName}", ex);
                 return TryGetFallbackWrap(cached);
             }
 
             if (IsUsableTexture(resolved))
             {
+                cached.HostLookupBackoffMilliseconds = HOST_LOOKUP_INITIAL_BACKOFF_MS;
                 if (Environment.TickCount64 >= cached.RetryAfter)
                 {
                     cached.RetryAfter = Environment.TickCount64 + 60_000;
@@ -268,13 +419,13 @@ internal static class PluginIconResolver
                 return resolved;
             }
 
-            cached.NextHostLookup = Environment.TickCount64 + 1_000;
+            var delay = cached.HostLookupBackoffMilliseconds;
+            cached.NextHostLookup                = Environment.TickCount64 + delay;
+            cached.HostLookupBackoffMilliseconds = Math.Min(delay * 2, 60_000);
         }
 
         return TryGetFallbackWrap(cached);
     }
-
-    internal static ValueTask DisposeAsync() => CacheLifetime.DisposeAsync();
 
     private static IDalamudTextureWrap? TryGetFallbackWrap(CachedIcon cached)
     {
@@ -301,8 +452,11 @@ internal static class PluginIconResolver
         _ = DalamudServices.Framework.RunOnTick(() =>
         {
             Interlocked.Exchange(ref PruneScheduled, 0);
-            if (!CacheLifetime.IsStopping)
-                PruneUninstalledAndLocalPlugins();
+            if (CacheLifetime.IsStopping)
+                return;
+            if (Volatile.Read(ref HasPendingWork) != 0)
+                ApplyPendingWork();
+            StartPruneOnMainThread();
         });
     }
 
@@ -319,99 +473,336 @@ internal static class PluginIconResolver
         }
     }
 
-    private static void EnsureDiskIndex()
+    private static InstalledPluginSnapshot[] CaptureInstalledPluginsSnapshot()
     {
-        if (DiskIndexed)
-            return;
-        DiskIndexed = true;
-        if (!Directory.Exists(CacheDirectory))
-            return;
-
-        var newestByPrefix = new Dictionary<string, (string Path, DateTime LastWriteUtc)>(StringComparer.OrdinalIgnoreCase);
-        var staleFiles = new List<string>();
-        try
+        var installed = DalamudServices.PluginInterface.InstalledPlugins;
+        var snapshots = new List<InstalledPluginSnapshot>();
+        foreach (var plugin in installed)
         {
-            foreach (var path in Directory.EnumerateFiles(CacheDirectory))
-            {
-                var fileName = Path.GetFileName(path);
-                if (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                {
-                    staleFiles.Add(path);
-                    continue;
-                }
-                if (!TryGetCachePrefix(fileName, out var prefix))
-                    continue;
+            var key = new LocalPluginKey(plugin.Manifest.WorkingPluginId, plugin.InternalName, plugin.Version);
+            snapshots.Add(new(key, GetPrefix(plugin.InternalName), GetPluginDirectory(plugin)));
+        }
+        return snapshots.ToArray();
+    }
 
-                var writeTime = File.GetLastWriteTimeUtc(path);
-                if (newestByPrefix.TryGetValue(prefix, out var current))
+    private static void StartDiskIndexIfNeeded()
+    {
+        if (CacheLifetime.IsStopping || Interlocked.CompareExchange(ref DiskIndexState, 1, 0) != 0)
+            return;
+
+        var snapshots = IsPluginsReady() ? CaptureInstalledPluginsSnapshot() : null;
+        CacheLifetime.RunBackground(cancellationToken =>
+        {
+            var diskFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            PruneResult? pruneResult = null;
+            try
+            {
+                if (Directory.Exists(CacheDirectory))
                 {
-                    if (writeTime > current.LastWriteUtc)
+                    var newestByPrefix = new Dictionary<string, (string Path, DateTime LastWriteUtc)>(StringComparer.OrdinalIgnoreCase);
+                    var staleFiles = new List<string>();
+                    try
                     {
-                        staleFiles.Add(current.Path);
-                        newestByPrefix[prefix] = (path, writeTime);
+                        foreach (var path in Directory.EnumerateFiles(CacheDirectory))
+                        {
+                            if (cancellationToken.IsCancellationRequested)
+                                return Task.CompletedTask;
+
+                            var fileName = Path.GetFileName(path);
+                            if (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                            {
+                                staleFiles.Add(path);
+                                continue;
+                            }
+                            if (!TryGetCachePrefix(fileName, out var prefix))
+                                continue;
+
+                            var writeTime = File.GetLastWriteTimeUtc(path);
+                            if (newestByPrefix.TryGetValue(prefix, out var current))
+                            {
+                                if (writeTime > current.LastWriteUtc)
+                                {
+                                    staleFiles.Add(current.Path);
+                                    newestByPrefix[prefix] = (path, writeTime);
+                                }
+                                else
+                                {
+                                    staleFiles.Add(path);
+                                }
+                            }
+                            else
+                            {
+                                newestByPrefix[prefix] = (path, writeTime);
+                            }
+                        }
                     }
-                    else
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        staleFiles.Add(path);
+                        DLog.Debug("Failed to index plugin icon cache directory", ex);
                     }
+
+                    foreach (var (prefix, entry) in newestByPrefix)
+                        diskFiles[prefix] = entry.Path;
+
+                    foreach (var stale in staleFiles)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            return Task.CompletedTask;
+                        TryDeleteFile(stale);
+                    }
+                }
+
+                if (snapshots is { Length: > 0 })
+                    pruneResult = BuildPruneResultInBackground(snapshots, diskFiles, cancellationToken);
+            }
+            finally
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    Interlocked.CompareExchange(ref DiskIndexState, 0, 1);
                 }
                 else
                 {
-                    newestByPrefix[prefix] = (path, writeTime);
+                    lock (PendingLock)
+                        PendingDiskIndex = new(diskFiles, pruneResult);
+                    Interlocked.Exchange(ref HasPendingWork, 1);
                 }
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            DLog.Debug("Failed to index plugin icon cache directory", ex);
-        }
-
-        foreach (var (prefix, entry) in newestByPrefix)
-            DiskFilesByPrefix[prefix] = entry.Path;
-
-        QueueDeleteFiles(staleFiles);
-        if (IsPluginsReady())
-            PruneUninstalledAndLocalPlugins();
-        else
-            InitialPrunePending = true;
+            return Task.CompletedTask;
+        });
     }
 
-    private static void PruneUninstalledAndLocalPlugins()
+    private static void StartPruneOnMainThread()
     {
-        if (!DiskIndexed)
-            EnsureDiskIndex();
+        if (CacheLifetime.IsStopping)
+            return;
+        if (Volatile.Read(ref DiskIndexState) != 2)
+        {
+            PrunePending = true;
+            StartDiskIndexIfNeeded();
+            return;
+        }
         if (!IsPluginsReady())
         {
             InitialPrunePending = true;
             return;
         }
-
-        var installed = DalamudServices.PluginInterface.InstalledPlugins.ToArray();
-        // 避免启动早期尚未就绪的空快照误删已有图标缓存。
-        if (installed.Length == 0)
-            return;
-
-        var installedPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var localIconPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var installedLocalKeys = new HashSet<(Guid ID, string Name, Version Version)>();
-        foreach (var plugin in installed)
+        if (Interlocked.CompareExchange(ref PruneInFlight, 1, 0) != 0)
         {
-            var prefix = GetPrefix(plugin.InternalName);
-            installedPrefixes.Add(prefix);
-            var localKey = (plugin.Manifest.WorkingPluginId, plugin.InternalName, plugin.Version);
-            installedLocalKeys.Add(localKey);
-            if (!LocalTextures.TryGetValue(localKey, out var localTexture))
-            {
-                var path = FindLocalIconPath(plugin);
-                localTexture = path is null ? null : DalamudServices.TextureProvider.GetFromFile(path);
-                LocalTextures.Add(localKey, localTexture);
-            }
-            if (localTexture is not null)
-                localIconPrefixes.Add(prefix);
+            PrunePending = true;
+            return;
         }
 
-        FastIcons.Clear();
-        var staleLocalKeys = LocalTextures.Keys.Where(key => !installedLocalKeys.Contains(key)).ToList();
+        var snapshots = CaptureInstalledPluginsSnapshot();
+        // 避免启动早期尚未就绪的空快照误删已有图标缓存。
+        if (snapshots.Length == 0)
+        {
+            Interlocked.Exchange(ref PruneInFlight, 0);
+            return;
+        }
+
+        CacheLifetime.RunBackground(cancellationToken =>
+        {
+            try
+            {
+                var result = BuildPruneResultInBackground(snapshots, null, cancellationToken);
+                if (!cancellationToken.IsCancellationRequested && result is not null)
+                {
+                    lock (PendingLock)
+                        PendingPrune = result;
+                    Interlocked.Exchange(ref HasPendingWork, 1);
+                    _ = DalamudServices.Framework.RunOnTick(() =>
+                    {
+                        if (!CacheLifetime.IsStopping && Volatile.Read(ref HasPendingWork) != 0)
+                            ApplyPendingWork();
+                    });
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref PruneInFlight, 0);
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    private static PruneResult? BuildPruneResultInBackground
+    (
+        InstalledPluginSnapshot[]   snapshots,
+        Dictionary<string, string>? indexedDiskFiles,
+        CancellationToken           cancellationToken
+    )
+    {
+        var installedPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var localIconPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var installedLocalKeys = new HashSet<LocalPluginKey>();
+        var localPaths = new Dictionary<LocalPluginKey, string?>();
+
+        foreach (var snapshot in snapshots)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return null;
+
+            installedPrefixes.Add(snapshot.Prefix);
+            installedLocalKeys.Add(snapshot.Key);
+            if (!localPaths.TryGetValue(snapshot.Key, out var path))
+            {
+                path = FindLocalIconPath(snapshot.Directory);
+                localPaths.Add(snapshot.Key, path);
+            }
+            if (path is not null)
+                localIconPrefixes.Add(snapshot.Prefix);
+        }
+
+        if (indexedDiskFiles is not null && indexedDiskFiles.Count > 0)
+        {
+            var stalePrefixes = new List<string>();
+            foreach (var (prefix, path) in indexedDiskFiles)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return null;
+                if (!installedPrefixes.Contains(prefix) || localIconPrefixes.Contains(prefix))
+                {
+                    stalePrefixes.Add(prefix);
+                    TryDeleteFile(path);
+                }
+            }
+            foreach (var prefix in stalePrefixes)
+                indexedDiskFiles.Remove(prefix);
+        }
+
+        return new(localPaths, installedPrefixes, localIconPrefixes, installedLocalKeys);
+    }
+
+    private static void QueueLocalIconProbe
+    (
+        LocalPluginKey localKey,
+        string         prefix,
+        string         directory
+    )
+    {
+        if (CacheLifetime.IsStopping || !LocalProbesInFlight.Add(localKey))
+            return;
+
+        CacheLifetime.RunBackground(cancellationToken =>
+        {
+            var path = FindLocalIconPath(directory);
+            if (cancellationToken.IsCancellationRequested)
+                return Task.CompletedTask;
+
+            lock (PendingLock)
+                PendingLocalProbes.Add((localKey, prefix, path));
+            Interlocked.Exchange(ref HasPendingWork, 1);
+            return Task.CompletedTask;
+        });
+    }
+
+    private static void ApplyPendingWork()
+    {
+        DiskIndexResult? diskIndex;
+        PruneResult? prune;
+        Dictionary<(string Source, string InternalName), string>? remoteURLs;
+        bool remoteRetry;
+        (LocalPluginKey Key, string Prefix, string? Path)[]? localProbes = null;
+
+        lock (PendingLock)
+        {
+            Interlocked.Exchange(ref HasPendingWork, 0);
+            diskIndex             = PendingDiskIndex;
+            PendingDiskIndex      = null;
+            prune                 = PendingPrune;
+            PendingPrune          = null;
+            remoteURLs            = PendingRemoteIconURLs;
+            PendingRemoteIconURLs = null;
+            remoteRetry           = PendingRemoteRetry;
+            PendingRemoteRetry    = false;
+            if (PendingLocalProbes.Count > 0)
+            {
+                localProbes = PendingLocalProbes.ToArray();
+                PendingLocalProbes.Clear();
+            }
+        }
+
+        var invalidateSlots = false;
+
+        if (diskIndex is not null)
+        {
+            foreach (var (prefix, path) in diskIndex.DiskFiles)
+                DiskFilesByPrefix.TryAdd(prefix, path);
+
+            if (diskIndex.Prune is not null)
+                ApplyPruneResult(diskIndex.Prune);
+            else
+                InitialPrunePending = true;
+
+            Interlocked.Exchange(ref DiskIndexState, 2);
+            invalidateSlots = true;
+        }
+
+        if (prune is not null)
+        {
+            ApplyPruneResult(prune);
+            invalidateSlots = true;
+        }
+
+        if (localProbes is not null)
+        {
+            List<string>? obsoleteFiles = null;
+            foreach (var (key, prefix, path) in localProbes)
+            {
+                LocalProbesInFlight.Remove(key);
+                var texture = path is null ? null : DalamudServices.TextureProvider.GetFromFile(path);
+                LocalTextures[key] = texture;
+                if (texture is not null && Volatile.Read(ref DiskIndexState) == 2 &&
+                    DiskFilesByPrefix.Remove(prefix, out var obsoletePath))
+                {
+                    obsoleteFiles ??= [];
+                    obsoleteFiles.Add(obsoletePath);
+                }
+            }
+            if (obsoleteFiles is not null)
+                QueueDeleteFiles(obsoleteFiles);
+            invalidateSlots = true;
+        }
+
+        if (remoteURLs is not null)
+        {
+            RemoteIconURLs = remoteURLs;
+            foreach (var entry in CachedIcons.Values)
+            {
+                if (entry.Texture is null)
+                {
+                    entry.NextHostLookup                = 0;
+                    entry.HostLookupBackoffMilliseconds = HOST_LOOKUP_INITIAL_BACKOFF_MS;
+                }
+            }
+            invalidateSlots = true;
+        }
+        else if (remoteRetry)
+        {
+            invalidateSlots = true;
+        }
+
+        if (invalidateSlots)
+            ResolvedSlots.Clear();
+
+        if (PrunePending && Volatile.Read(ref DiskIndexState) == 2 && Volatile.Read(ref PruneInFlight) == 0)
+        {
+            PrunePending = false;
+            StartPruneOnMainThread();
+        }
+    }
+
+    private static void ApplyPruneResult(PruneResult prune)
+    {
+        foreach (var (localKey, path) in prune.LocalPaths)
+        {
+            LocalProbesInFlight.Remove(localKey);
+            if (!LocalTextures.ContainsKey(localKey))
+                LocalTextures.Add(localKey, path is null ? null : DalamudServices.TextureProvider.GetFromFile(path));
+        }
+
+        var staleLocalKeys = LocalTextures.Keys.Where(key => !prune.InstalledLocalKeys.Contains(key)).ToList();
         foreach (var key in staleLocalKeys)
             LocalTextures.Remove(key);
 
@@ -424,7 +815,7 @@ internal static class PluginIconResolver
                 retainedOfficialPrefixes.Add(entry.Prefix);
                 continue;
             }
-            if (!installedPrefixes.Contains(entry.Prefix) || localIconPrefixes.Contains(entry.Prefix))
+            if (!prune.InstalledPrefixes.Contains(entry.Prefix) || prune.LocalIconPrefixes.Contains(entry.Prefix))
             {
                 entry.Evicted = true;
                 evictedCacheKeys.Add(path);
@@ -439,7 +830,7 @@ internal static class PluginIconResolver
         {
             if (retainedOfficialPrefixes.Contains(prefix))
                 continue;
-            if (!installedPrefixes.Contains(prefix) || localIconPrefixes.Contains(prefix))
+            if (!prune.InstalledPrefixes.Contains(prefix) || prune.LocalIconPrefixes.Contains(prefix))
             {
                 stalePrefixes.Add(prefix);
                 filesToDelete.Add(path);
@@ -466,90 +857,86 @@ internal static class PluginIconResolver
             CachedIcons.Remove(key);
         }
 
-        var filesToDelete = new List<string>();
         if (previous is not null && !string.Equals(previous, activePath, StringComparison.OrdinalIgnoreCase))
-            filesToDelete.Add(previous);
-        if (scanDirectory && Directory.Exists(CacheDirectory))
+            QueueDeleteFiles([previous]);
+        if (scanDirectory)
+            QueueCleanupPrefixFiles(prefix, activePath);
+    }
+
+    private static void QueueCleanupPrefixFiles(string prefix, string activePath)
+    {
+        if (CacheLifetime.IsStopping)
+            return;
+
+        CacheLifetime.RunBackground(cancellationToken =>
         {
+            if (!Directory.Exists(CacheDirectory))
+                return Task.CompletedTask;
+
             try
             {
                 foreach (var path in Directory.EnumerateFiles(CacheDirectory, prefix + "*.png"))
                 {
+                    if (cancellationToken.IsCancellationRequested)
+                        break;
                     if (!string.Equals(path, activePath, StringComparison.OrdinalIgnoreCase) &&
                         TryGetCachePrefix(Path.GetFileName(path), out _))
-                        filesToDelete.Add(path);
+                        TryDeleteFile(path);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 DLog.Debug("Failed to enumerate stale plugin icons", ex);
             }
-        }
-        QueueDeleteFiles(filesToDelete);
+            return Task.CompletedTask;
+        });
     }
 
-    private static void TryMigrateLegacyVersionCache
+    private static Task<bool> MigrateLegacyIconAsync
     (
-        string   prefix,
-        string   internalName,
-        string   url,
-        Version? version,
-        string   targetPath
-    )
+        string            legacyPath,
+        string            targetPath,
+        CachedIcon        cached,
+        CancellationToken cancellationToken
+    ) => Task.Run(() =>
     {
-        if (version is null || File.Exists(targetPath))
-            return;
-
-        var legacyPath = BuildCachePath(prefix, $"{internalName}\0{version}\0{url}");
-        if (!File.Exists(legacyPath))
-            return;
+        if (cancellationToken.IsCancellationRequested || cached.Evicted)
+            return false;
 
         try
         {
+            if (File.Exists(targetPath))
+                return true;
+            if (!File.Exists(legacyPath))
+                return false;
             File.Move(legacyPath, targetPath, overwrite: true);
-            DiskFilesByPrefix[prefix] = targetPath;
+            return !cached.Evicted;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             DLog.Debug("Failed to migrate legacy versioned plugin icon", ex);
+            return false;
         }
-    }
+    }, cancellationToken);
 
-    private static string? GetIconURL(IExposedPlugin plugin)
+    private static string? GetIconURL(IExposedPlugin plugin, out bool waitingForRemote)
     {
+        waitingForRemote = false;
         if (TryNormalizeHTTPURL(plugin.Manifest.IconUrl, out var manifestURL))
             return manifestURL;
         if (plugin.IsDev)
             return null;
 
-        if (Interlocked.Exchange(ref RemoteIconsDirty, 0) != 0)
+        if (Volatile.Read(ref RemoteIconsDirty) != 0 || Volatile.Read(ref RemoteRefreshInFlight) != 0)
         {
-            FastIcons.Clear();
-            RemoteIconURLs.Clear();
-            try
+            StartRemoteIconRefreshIfNeeded();
+            var installedSourcePending = plugin.IsThirdParty ? plugin.Manifest.InstalledFromUrl : string.Empty;
+            if (RemoteIconURLs.TryGetValue((installedSourcePending, plugin.InternalName), out var pendingURL))
+                return pendingURL;
+            if (Volatile.Read(ref RemoteRefreshInFlight) != 0)
             {
-                if (AvailablePluginsProperty?.GetValue(PluginManager) is IEnumerable<IPluginManifest> manifests)
-                {
-                    foreach (var manifest in manifests)
-                    {
-                        if (!TryNormalizeHTTPURL(manifest.IconUrl, out var remoteURL))
-                            continue;
-
-                        var repository = manifest.GetType().GetProperty("SourceRepo", INSTANCE_MEMBER_FLAGS)?.GetValue(manifest);
-                        if (repository?.GetType().GetProperty("IsThirdParty", INSTANCE_MEMBER_FLAGS)?.GetValue(repository) is not bool isThirdParty)
-                            continue;
-
-                        var source = isThirdParty
-                            ? repository.GetType().GetProperty("PluginMasterUrl", INSTANCE_MEMBER_FLAGS)?.GetValue(repository) as string
-                            : string.Empty;
-                        if (source is not null)
-                            RemoteIconURLs.TryAdd((source, manifest.InternalName), remoteURL);
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
-            {
-                DLog.Debug("Failed to read available plugin icons", ex);
+                waitingForRemote = true;
+                return null;
             }
         }
 
@@ -572,6 +959,109 @@ internal static class PluginIconResolver
         }
 
         return null;
+    }
+
+    private static void StartRemoteIconRefreshIfNeeded()
+    {
+        if (CacheLifetime.IsStopping)
+            return;
+        if (AvailablePluginsProperty is null || PluginManager is null)
+        {
+            Interlocked.Exchange(ref RemoteIconsDirty, 0);
+            return;
+        }
+        if (Environment.TickCount64 < Volatile.Read(ref NextRemoteRefreshTick))
+            return;
+        if (Interlocked.CompareExchange(ref RemoteRefreshInFlight, 1, 0) != 0)
+            return;
+
+        Interlocked.Exchange(ref RemoteIconsDirty, 0);
+        CacheLifetime.RunBackground(cancellationToken =>
+        {
+            Dictionary<(string Source, string InternalName), string>? nextURLs = null;
+            var retry = false;
+            try
+            {
+                var map = new Dictionary<(string Source, string InternalName), string>();
+                if (AvailablePluginsProperty.GetValue(PluginManager) is IEnumerable<IPluginManifest> manifests)
+                {
+                    foreach (var manifest in manifests)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            return Task.CompletedTask;
+                        if (!TryNormalizeHTTPURL(manifest.IconUrl, out var remoteURL))
+                            continue;
+
+                        var repository = GetSourceRepoProperty(manifest)?.GetValue(manifest);
+                        if (repository is null)
+                            continue;
+
+                        GetRepositoryProperties(repository, out var isThirdPartyProp, out var pluginMasterURLProp);
+                        if (isThirdPartyProp?.GetValue(repository) is not bool isThirdParty)
+                            continue;
+
+                        var source = isThirdParty
+                            ? pluginMasterURLProp?.GetValue(repository) as string
+                            : string.Empty;
+                        if (source is not null)
+                            map.TryAdd((source, manifest.InternalName), remoteURL);
+                    }
+                }
+                nextURLs = map;
+            }
+            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
+            {
+                Volatile.Write(ref NextRemoteRefreshTick, Environment.TickCount64 + 1_000);
+                Interlocked.Exchange(ref RemoteIconsDirty, 1);
+                retry = true;
+                DLog.Debug("Failed to read available plugin icons", ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref RemoteRefreshInFlight, 0);
+                if (!cancellationToken.IsCancellationRequested && (nextURLs is not null || retry))
+                {
+                    lock (PendingLock)
+                    {
+                        if (nextURLs is not null)
+                            PendingRemoteIconURLs = nextURLs;
+                        if (retry)
+                            PendingRemoteRetry = true;
+                    }
+                    Interlocked.Exchange(ref HasPendingWork, 1);
+                }
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    private static PropertyInfo? GetSourceRepoProperty(IPluginManifest manifest)
+    {
+        var manifestType = manifest.GetType();
+        if (SourceRepoOwnerType != manifestType)
+        {
+            SourceRepoProperty  = manifestType.GetProperty("SourceRepo", INSTANCE_MEMBER_FLAGS);
+            SourceRepoOwnerType = manifestType;
+        }
+        return SourceRepoProperty;
+    }
+
+    private static void GetRepositoryProperties
+    (
+        object            repository,
+        out PropertyInfo? isThirdPartyProperty,
+        out PropertyInfo? pluginMasterURLProperty
+    )
+    {
+        var repositoryType = repository.GetType();
+        if (RepositoryOwnerType != repositoryType)
+        {
+            IsThirdPartyProperty    = repositoryType.GetProperty("IsThirdParty", INSTANCE_MEMBER_FLAGS);
+            PluginMasterURLProperty = repositoryType.GetProperty("PluginMasterUrl", INSTANCE_MEMBER_FLAGS);
+            RepositoryOwnerType     = repositoryType;
+        }
+        isThirdPartyProperty    = IsThirdPartyProperty;
+        pluginMasterURLProperty = PluginMasterURLProperty;
     }
 
     private static async Task<bool> DownloadIconAsync
@@ -812,10 +1302,14 @@ internal static class PluginIconResolver
         return false;
     }
 
-    private static string? FindLocalIconPath(IExposedPlugin plugin)
+    private static string? GetPluginDirectory(IExposedPlugin plugin)
     {
         var localPlugin = LocalPluginField?.GetValue(plugin);
-        var directory = localPlugin is null ? null : (PluginFileProperty?.GetValue(localPlugin) as FileInfo)?.DirectoryName;
+        return localPlugin is null ? null : (PluginFileProperty?.GetValue(localPlugin) as FileInfo)?.DirectoryName;
+    }
+
+    private static string? FindLocalIconPath(string? directory)
+    {
         if (directory is null)
             return null;
         foreach (var name in LocalIconNames)
@@ -830,16 +1324,66 @@ internal static class PluginIconResolver
         return null;
     }
 
+    private readonly record struct LocalPluginKey(Guid ID, string Name, Version Version);
+
+    private readonly record struct IconSlotKey
+    (
+        Guid     WorkingPluginID,
+        string   InternalName,
+        Version? Version,
+        string?  OfficialURL
+    );
+
+    private readonly record struct InstalledPluginSnapshot
+    (
+        LocalPluginKey Key,
+        string         Prefix,
+        string?        Directory
+    );
+
+    private sealed class ResolvedIconSlot
+    {
+        public ISharedImmediateTexture? LocalTexture;
+        public CachedIcon?              Cached;
+        public string?                  URL;
+        public bool                     WaitingForRemote;
+    }
+
+    private sealed class DiskIndexResult
+    (
+        Dictionary<string, string> diskFiles,
+        PruneResult?               prune
+    )
+    {
+        public Dictionary<string, string> DiskFiles { get; } = diskFiles;
+        public PruneResult?               Prune     { get; } = prune;
+    }
+
+    private sealed class PruneResult
+    (
+        Dictionary<LocalPluginKey, string?> localPaths,
+        HashSet<string>                     installedPrefixes,
+        HashSet<string>                     localIconPrefixes,
+        HashSet<LocalPluginKey>             installedLocalKeys
+    )
+    {
+        public Dictionary<LocalPluginKey, string?> LocalPaths         { get; } = localPaths;
+        public HashSet<string>                     InstalledPrefixes  { get; } = installedPrefixes;
+        public HashSet<string>                     LocalIconPrefixes  { get; } = localIconPrefixes;
+        public HashSet<LocalPluginKey>             InstalledLocalKeys { get; } = installedLocalKeys;
+    }
+
     private sealed class CachedIcon(string path, string prefix, bool isOfficialURL)
     {
-        public string                   Path            { get; } = path;
-        public string                   Prefix          { get; } = prefix;
-        public bool                     IsOfficialURL   { get; } = isOfficialURL;
+        public string                   Path                          { get; } = path;
+        public string                   Prefix                        { get; } = prefix;
+        public bool                     IsOfficialURL                 { get; } = isOfficialURL;
         public ISharedImmediateTexture? Texture;
         public ISharedImmediateTexture? FallbackTexture;
         public Task<bool>?              SaveTask;
         public long                     RetryAfter;
         public long                     NextHostLookup;
+        public int                      HostLookupBackoffMilliseconds = HOST_LOOKUP_INITIAL_BACKOFF_MS;
         public volatile bool            Evicted;
     }
 
@@ -847,9 +1391,10 @@ internal static class PluginIconResolver
 
     private const BindingFlags INSTANCE_MEMBER_FLAGS =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    private const int SHA256_HEX_LENGTH      = 64;
-    private const int CACHE_FILE_NAME_LENGTH = SHA256_HEX_LENGTH + 1 + SHA256_HEX_LENGTH + 4;
-    private const int MAX_ICON_BYTES         = 8 * 1024 * 1024;
+    private const int SHA256_HEX_LENGTH               = 64;
+    private const int CACHE_FILE_NAME_LENGTH          = SHA256_HEX_LENGTH + 1 + SHA256_HEX_LENGTH + 4;
+    private const int MAX_ICON_BYTES                  = 8 * 1024 * 1024;
+    private const int HOST_LOOKUP_INITIAL_BACKOFF_MS  = 2_000;
 
     #endregion
 }
