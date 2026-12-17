@@ -36,7 +36,7 @@ internal static class PluginIconResolver
     private static readonly MethodInfo?                                  TryGetIconMethod         = ImageCache?.GetType()
         .GetMethod("TryGetIcon", INSTANCE_MEMBER_FLAGS);
     private static readonly MethodInfo?                                  GetPluginIconURLMethod   = ImageCache?.GetType()
-        .GetMethod("GetPluginIconUrl", INSTANCE_MEMBER_FLAGS);
+        .GetMethod("GetPluginIconUrl", INSTANCE_MEMBER_FLAGS | BindingFlags.Static);
     private static readonly byte[]                                                     PNGSignature           = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly string[]                                                   LocalIconNames         = ["icon.png", "icon.jpg", "icon.jpeg", "icon.webp", "icon.bmp"];
     private static readonly Dictionary<LocalPluginKey, ISharedImmediateTexture?>       LocalTextures          = [];
@@ -395,11 +395,16 @@ internal static class PluginIconResolver
             IDalamudTextureWrap? resolved = null;
             try
             {
-                object?[] arguments = [localPlugin, plugin.Manifest, plugin.IsThirdParty, null, null];
-                if (TryGetIconMethod.Invoke(ImageCache, arguments) is true)
-                    resolved = arguments[3] as IDalamudTextureWrap;
+                object?[] arguments = TryGetIconMethod.GetParameters().Length switch
+                {
+                    4 => [localPlugin, plugin.Manifest, null, null],
+                    5 => [localPlugin, plugin.Manifest, false, null, null],
+                    _ => []
+                };
+                if (arguments.Length > 0 && TryGetIconMethod.Invoke(ImageCache, arguments) is true)
+                    resolved = arguments[^2] as IDalamudTextureWrap;
             }
-            catch (TargetInvocationException ex)
+            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException)
             {
                 cached.HostLookupBackoffMilliseconds = 60_000;
                 cached.NextHostLookup                = Environment.TickCount64 + 60_000;
@@ -948,11 +953,18 @@ internal static class PluginIconResolver
         {
             try
             {
-                if (GetPluginIconURLMethod.Invoke(ImageCache, [plugin.Manifest, plugin.IsThirdParty]) is string hostURL &&
+                object?[] arguments = GetPluginIconURLMethod.GetParameters().Length switch
+                {
+                    1 => [plugin.Manifest],
+                    2 => [plugin.Manifest, plugin.IsThirdParty],
+                    _ => []
+                };
+                var target = GetPluginIconURLMethod.IsStatic ? null : ImageCache;
+                if (arguments.Length > 0 && GetPluginIconURLMethod.Invoke(target, arguments) is string hostURL &&
                     TryNormalizeHTTPURL(hostURL, out var normalizedHostURL))
                     return normalizedHostURL;
             }
-            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
+            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException)
             {
                 DLog.Debug($"Failed to resolve host icon URL for {plugin.InternalName}", ex);
             }

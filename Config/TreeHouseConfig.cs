@@ -10,8 +10,10 @@ public sealed class TreeHouseConfig
     [
         "ItemPriceQuery",
         "ItemQuery",
+        "ItemCollection",
+        "ItemMonitor",
         "ItemPreview",
-        "VoidPurchase",
+        "VoidMarketBoard",
         "VoidNPCShop",
         "VoidGlamourStation",
         "VoidFreeCompanyChest",
@@ -34,8 +36,10 @@ public sealed class TreeHouseConfig
     {
         ["ItemPriceQuery"] = true,
         ["ItemQuery"] = true,
+        ["ItemCollection"] = true,
+        ["ItemMonitor"] = true,
         ["ItemPreview"] = true,
-        ["VoidPurchase"] = true,
+        ["VoidMarketBoard"] = true,
         ["VoidNPCShop"] = true,
         ["ItemManagement"] = false,
         ["FastWorldTravel"] = true
@@ -49,7 +53,7 @@ public sealed class TreeHouseConfig
     public IEnumerable<string> ConfiguredModuleNames => moduleConfigs.Keys.Concat(rawModuleConfigs.Keys);
 
     public bool IsEnabled(string moduleName) =>
-        ModuleStates.TryGetValue(moduleName, out var enabled) && enabled;
+        ModuleStates.TryGetValue(ModuleRenameMap.Resolve(moduleName), out var enabled) && enabled;
 
     public void MarkLocalModule(string moduleName) => localModuleNames.Add(moduleName);
 
@@ -59,7 +63,7 @@ public sealed class TreeHouseConfig
     (
         string moduleName,
         bool   enabled
-    ) => ModuleStates[moduleName] = enabled;
+    ) => ModuleStates[ModuleRenameMap.Resolve(moduleName)] = enabled;
 
     public void EnsureDefaultModuleStates(bool enabled)
     {
@@ -71,6 +75,7 @@ public sealed class TreeHouseConfig
 
     public T GetOrCreate<T>(string moduleName) where T : class, new()
     {
+        moduleName = ModuleRenameMap.Resolve(moduleName);
         CollectibleConfigJSON.Validate(typeof(T));
         if (moduleConfigs.TryGetValue(moduleName, out var existing))
         {
@@ -95,6 +100,7 @@ public sealed class TreeHouseConfig
         object defaultConfig
     )
     {
+        moduleName = ModuleRenameMap.Resolve(moduleName);
         ArgumentNullException.ThrowIfNull(defaultConfig);
         ValidateModuleConfig(defaultConfig);
         if (moduleConfigs.TryGetValue(moduleName, out var existing))
@@ -112,6 +118,7 @@ public sealed class TreeHouseConfig
 
     public void MoveModuleConfigToRaw(string moduleName)
     {
+        moduleName = ModuleRenameMap.Resolve(moduleName);
         if (!moduleConfigs.Remove(moduleName, out var config))
         {
             return;
@@ -169,6 +176,7 @@ public sealed class TreeHouseConfig
 
     public bool ResetModuleSettings(string moduleName)
     {
+        moduleName = ModuleRenameMap.Resolve(moduleName);
         if (!moduleConfigs.TryGetValue(moduleName, out var config))
         {
             return false;
@@ -205,6 +213,7 @@ public sealed class TreeHouseConfig
         JToken config
     )
     {
+        moduleName = ModuleRenameMap.Resolve(moduleName);
         if (!moduleConfigs.ContainsKey(moduleName))
         {
             rawModuleConfigs[moduleName] = config.DeepClone();
@@ -216,12 +225,12 @@ public sealed class TreeHouseConfig
         string      moduleName,
         out object? config
     ) =>
-        moduleConfigs.TryGetValue(moduleName, out config);
+        moduleConfigs.TryGetValue(ModuleRenameMap.Resolve(moduleName), out config);
 
     public bool TryGetRawModuleConfig
     (
         string      moduleName,
         out JToken? config
     ) =>
-        rawModuleConfigs.TryGetValue(moduleName, out config);
+        rawModuleConfigs.TryGetValue(ModuleRenameMap.Resolve(moduleName), out config);
 }
