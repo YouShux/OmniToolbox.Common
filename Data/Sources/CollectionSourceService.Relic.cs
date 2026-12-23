@@ -1,0 +1,113 @@
+using Lumina.Excel.Sheets;
+using OmenTools.Interop.Game.Lumina;
+using OmniToolbox.Data;
+using OmniToolbox.UI;
+
+namespace OmniToolbox.Collections;
+
+public sealed partial class CollectionSourceService
+{
+    private static void AddRelicMaterialSources(IDictionary<uint, HashSet<CollectionSource>> itemRows)
+    {
+        EmbeddedData.ReadRows("RelicMaterialSources.csv", csv =>
+        {
+            var itemID = csv.GetField<uint>("ItemId");
+            var category = csv.GetField<CollectionSourceCategory>("Category");
+            var sourceID = csv.GetField<uint>("SourceId");
+            var description = csv.GetField("Name");
+            var detail = csv.GetField("Detail");
+            if (itemRows.TryGetValue(itemID, out var sources))
+            {
+                var previousSources = sources.Where(source =>
+                    source.Category == category && source.SourceID == sourceID &&
+                    (sourceID != 0 || source.Description == description)).ToArray();
+                foreach (var source in previousSources)
+                {
+                    sources.Remove(source);
+                    sources.Add(source with
+                    {
+                        Description = description,
+                        Detail = detail + source.RequiredQuestDetail
+                    });
+                }
+
+                if (previousSources.Length != 0)
+                    return;
+            }
+
+            AddSource(itemRows, itemID, new(category, sourceID, description, detail));
+        });
+    }
+
+    private static void AddRelicSources
+    (
+        IDictionary<uint, HashSet<CollectionSource>> itemRows,
+        RelicItem                                    relic,
+        PreparedSourceText?                          preparedText = null
+    )
+    {
+        var (questID, detailKey) = relic.RowId switch
+        {
+            2 => (66971U, "Collection.Source.Relic.Atma"),
+            3 => (66972U, "Collection.Source.Relic.Animus"),
+            4 => (66998U, "Collection.Source.Relic.Novus"),
+            5 => (65742U, "Collection.Source.Relic.Nexus"),
+            6 => (65897U, "Collection.Source.Relic.Zodiac"),
+            7 => (66096U, "Collection.Source.Relic.Zeta"),
+            _ => (0U, string.Empty)
+        };
+        if (questID == 0 ||
+            !LuminaGetter.TryGetRow<Quest>(questID, out var quest) ||
+            !LuminaGetter.TryGetRow<RelicItem>(relic.RowId - 1, out var previous))
+        {
+            return;
+        }
+
+        var npcID = relic.RowId == 7 ? 1011791U : 1008948U;
+        if (!LuminaGetter.TryGetRow<ENpcResident>(npcID, out var npc))
+            return;
+
+        var location = relic.RowId == 7
+            ? new CollectionSourceLocation(138, 34.4f, 31.9f)
+            : new CollectionSourceLocation(154, 29.5f, 19.6f);
+        var questName = CaptureQuestName(quest, preparedText);
+        var npcName = CaptureNPCName(npc, preparedText);
+        var itemIDs = GetRelicItemIDs(relic);
+        var previousItemIDs = GetRelicItemIDs(previous);
+        for (var index = 0; index < itemIDs.Length; index++)
+        {
+            if (itemIDs[index] == 0 ||
+                !LuminaGetter.TryGetRow<Item>(previousItemIDs[index], out var previousItem))
+            {
+                continue;
+            }
+
+            var itemID = itemIDs[index];
+            var previousItemName = CaptureItemName(previousItem, preparedText);
+            BuildSource(preparedText, () => AddSource(itemRows, itemID, new(
+                CollectionSourceCategory.Quest,
+                questID,
+                questName.Text,
+                string.Format(OmniLoc.Get(detailKey), npcName.Text, previousItemName.Text),
+                location)
+            {
+                MapTerritoryID = location.TerritoryID
+            }));
+        }
+    }
+
+    private static uint[] GetRelicItemIDs(RelicItem relic) =>
+    [
+        relic.GladiatorItem.RowId,
+        relic.PugilistItem.RowId,
+        relic.MarauderItem.RowId,
+        relic.LancerItem.RowId,
+        relic.ArcherItem.RowId,
+        relic.ConjurerItem.RowId,
+        relic.ThaumaturgeItem.RowId,
+        relic.ArcanistSMNItem.RowId,
+        relic.ArcanistSCHItem.RowId,
+        relic.ShieldItem.RowId,
+        relic.RogueItem.RowId
+    ];
+}

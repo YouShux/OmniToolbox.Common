@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <DalamudApiLevel>15</DalamudApiLevel>
+    <AssemblyName>OmniToolbox.Common</AssemblyName>
+    <RootNamespace>OmniToolbox</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(BaseIntermediateOutputPath)$(MSBuildProjectName).packages.lock.json</NuGetLockFilePath>
+    <NoWarn>$(NoWarn);Dalamud001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DailyRoutines.CodeAnalysis" Version="2.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Update="DotNet.ReproducibleBuilds" Version="2.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\lib\AddonToolkit\src\AddonToolkit\AddonToolkit.csproj" />
+    <ProjectReference Include="..\lib\OmenTools\OmenTools.csproj" />
+    <ProjectReference Include="..\lib\TreeTools\TreeTools.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OmniToolbox" />
+    <InternalsVisibleTo Include="OmniToolbox.Tree" />
+    <InternalsVisibleTo Include="OmniToolbox.TreePublic" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\Resources\**\*.csv;Data\Resources\**\*.json"
+                      Exclude="Data\Resources\Collections\WikiItemSources.json;Data\Resources\ClientSupplemental\ItemSupplement.csv;Data\Resources\ClientSupplemental\ItemPatch.csv;Data\Resources\ClientSupplemental\DungeonBoss.csv;Data\Resources\ClientSupplemental\DungeonChest.csv;Data\Resources\ClientSupplemental\DungeonBossDrop.csv;Data\Resources\ClientSupplemental\DungeonBossChest.csv;Data\Resources\ClientSupplemental\DungeonChestItem.csv;Data\Resources\Items\QuestTurnInItems.csv"
+                      Link="Data\%(Filename)%(Extension)"
+                      LogicalName="OmniToolbox.Data.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Data\resource-manifest.json"
+                      LogicalName="OmniToolbox.Data.resource-manifest.json" />
+    <EmbeddedResource Include="Data\Resources\UI\边框.png"
+                      Link="Resources\边框.png"
+                      LogicalName="OmniToolbox.Resources.边框.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+  </ItemGroup>
+
+  <Target Name="PrepareOmniRuntimeData" DependsOnTargets="ResolveProjectReferences"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <OmniRuntimeDataDirectory>$(IntermediateOutputPath)GameDataRuntime</OmniRuntimeDataDirectory>
+      <OmniGameDataBuildDirectory>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'GameDataBuild'))</OmniGameDataBuildDirectory>
+      <OmniTreeToolsProject>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'lib', 'TreeTools', 'TreeTools.csproj'))</OmniTreeToolsProject>
+      <OmniGameDataToolPath>$(OmniGameDataBuildDirectory)\bin\TreeTools.dll</OmniGameDataToolPath>
+      <OmniRuntimeDotNetHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</OmniRuntimeDotNetHost>
+      <OmniRuntimeDotNetHost Condition="'$(OmniRuntimeDotNetHost)' == ''">dotnet</OmniRuntimeDotNetHost>
+      <OmniRuntimeDataInputsPath>$(OmniRuntimeDataDirectory)\inputs.txt</OmniRuntimeDataInputsPath>
+      <OmniRuntimeDataStamp>$(OmniRuntimeDataDirectory)\generated.stamp</OmniRuntimeDataStamp>
+      <OmniRuntimeDataCompressionLevel Condition="'$(Configuration)' == 'Debug'">optimal</OmniRuntimeDataCompressionLevel>
+      <OmniRuntimeDataCompressionLevel Condition="'$(OmniRuntimeDataCompressionLevel)' == ''">smallest</OmniRuntimeDataCompressionLevel>
+      <OmniTreeToolsBuildServerArgs Condition="'$(UseSharedCompilation)' == 'false'">-p:UseSharedCompilation=false --disable-build-servers -m:1</OmniTreeToolsBuildServerArgs>
+    </PropertyGroup>
+    <ItemGroup>
+      <OmniRuntimeDataInput Include="$(OmniTreeToolsProject);$(MSBuildProjectDirectory)\..\lib\TreeTools\packages.lock.json" />
+      <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\..\lib\TreeTools\Tools\GameData\Program.cs;$(MSBuildProjectDirectory)\Data\Runtime\*.cs;$(MSBuildProjectDirectory)\Data\Loading\GameDataCSV.cs" />
+      <OmniRuntimeDataInput Include="$(MSBuildProjectDirectory)\Data\resource-manifest.json;$(MSBuildProjectDirectory)\Data\Resources\**\*.csv;$(MSBuildProjectDirectory)\Data\Resources\**\*.json" />
+      <OmniRuntimeDataInput Include="$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.props;$(OmniGameDataBuildDirectory)\artifacts\obj\TreeTools\TreeTools.csproj.nuget.g.targets" />
+      <OmniRuntimeDataExpectedOutput Include="$(OmniRuntimeDataDirectory)\item-catalog.bin;$(OmniRuntimeDataDirectory)\item-sources.bin;$(OmniRuntimeDataDirectory)\dungeon-sources.bin;$(OmniRuntimeDataDirectory)\quest-turnins.bin;$(OmniRuntimeDataDirectory)\embedded-index.json" />
+      <FileWrites Include="$(OmniRuntimeDataInputsPath);$(OmniRuntimeDataStamp)" />
+    </ItemGroup>
+    <MakeDir Directories="$(OmniRuntimeDataDirectory)" />
+    <WriteLinesToFile File="$(OmniRuntimeDataInputsPath)"
+                      Lines="$(Configuration);$(OmniRuntimeDataCompressionLevel);$(NETCoreSdkVersion);$(OmniRuntimeDotNetHost);@(OmniRuntimeDataInput->'%(FullPath)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Delete Files="$(OmniRuntimeDataStamp)" Condition="!Exists('%(OmniRuntimeDataExpectedOutput.Identity)')" />
+  </Target>
+
+  <Target Name="GenerateOmniRuntimeDataFiles" DependsOnTargets="PrepareOmniRuntimeData"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(OmniRuntimeDataInputsPath);@(OmniRuntimeDataInput)" Outputs="$(OmniRuntimeDataStamp)">
+    <Exec Command="&quot;$(OmniRuntimeDotNetHost)&quot; build &quot;$(OmniTreeToolsProject)&quot; -c $(Configuration) --artifacts-path &quot;$(OmniGameDataBuildDirectory)\artifacts&quot; &quot;-p:OutputPath=$(OmniGameDataBuildDirectory)\bin&quot; -p:TreeToolsGameDataTool=true $(OmniTreeToolsBuildServerArgs) --nologo"
+          UseUtf8Encoding="Always" StdOutEncoding="utf-8" StdErrEncoding="utf-8" />
+    <Exec Command="&quot;$(OmniRuntimeDotNetHost)&quot; &quot;$(OmniGameDataToolPath)&quot; generate --data-directory &quot;$(MSBuildProjectDirectory)\Data&quot; --output-directory &quot;$(OmniRuntimeDataDirectory)&quot; --compression-level $(OmniRuntimeDataCompressionLevel)"
+          UseUtf8Encoding="Always" StdOutEncoding="utf-8" StdErrEncoding="utf-8" />
+    <Touch Files="$(OmniRuntimeDataStamp)" AlwaysCreate="true" ForceTouch="true" />
+  </Target>
+
+  <Target Name="GenerateOmniRuntimeData" BeforeTargets="AssignTargetPaths" DependsOnTargets="GenerateOmniRuntimeDataFiles"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <OmniRuntimeDataFile Include="$(OmniRuntimeDataDirectory)\*.bin;$(OmniRuntimeDataDirectory)\embedded-index.json" />
+      <EmbeddedResource Include="@(OmniRuntimeDataFile)"
+                        LogicalName="OmniToolbox.Data.Runtime.%(OmniRuntimeDataFile.Filename)%(OmniRuntimeDataFile.Extension)"
+                        Type="Non-Resx" WithCulture="false" />
+      <FileWrites Include="@(OmniRuntimeDataFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Import Project="..\lib\TreeTools\SharedUI\OmniUI.projitems" />
+  <PropertyGroup>
+    <OmniLocalizationMode>Public</OmniLocalizationMode>
+    <OmniLocalizationFolder>PublicLocalization</OmniLocalizationFolder>
+    <OmniLocalizationOutputFile>Official.locbr</OmniLocalizationOutputFile>
+  </PropertyGroup>
+  <Import Project="..\tools\Omni.Localization.targets" />
+  <Target Name="GeneratePublicLocalization" BeforeTargets="AssignTargetPaths" DependsOnTargets="GenerateOmniLocalization">
+    <ItemGroup>
+      <EmbeddedResource Include="@(OmniLocalizationFile)" LogicalName="OmniToolbox.Localization.%(OmniLocalizationFile.Filename)%(OmniLocalizationFile.Extension)" />
+    </ItemGroup>
+  </Target>
+</Project>
