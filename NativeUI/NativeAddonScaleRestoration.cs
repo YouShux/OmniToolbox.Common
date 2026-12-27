@@ -12,10 +12,17 @@ namespace OmniToolbox.NativeUI;
 
 public sealed class NativeAddonScaleRestoration : IDisposable
 {
+    private static readonly FieldInfo?               AddonConfigFileField   =
+        typeof(AddonToolkitLibrary).GetField("AddonConfigFile", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly PropertyInfo?            CreatedAddonsProperty  =
+        typeof(NativeAddon).GetProperty("CreatedAddons", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly Func<NativeAddon, bool>? IsOverlayAddonGetter   =
+        typeof(NativeAddon).GetProperty("IsOverlayAddon", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetMethod?.CreateDelegate<Func<NativeAddon, bool>>();
+
     private readonly IDictionary              addonConfigs;
     private readonly FieldInfo                scaleField;
     private readonly IEnumerable<NativeAddon> nativeAddons;
-    private readonly PropertyInfo?            isOverlayAddonProperty;
     private readonly IAddonLifecycle          addonLifecycle;
     private readonly Func<string, bool>       ownsAddon;
     private bool                              disposed;
@@ -25,17 +32,15 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         IDictionary              addonConfigs,
         FieldInfo                scaleField,
         IEnumerable<NativeAddon> nativeAddons,
-        PropertyInfo?            isOverlayAddonProperty,
         IAddonLifecycle          addonLifecycle,
         Func<string, bool>       ownsAddon
     )
     {
-        this.addonConfigs           = addonConfigs;
-        this.scaleField             = scaleField;
-        this.nativeAddons           = nativeAddons;
-        this.isOverlayAddonProperty = isOverlayAddonProperty;
-        this.addonLifecycle         = addonLifecycle;
-        this.ownsAddon              = ownsAddon;
+        this.addonConfigs   = addonConfigs;
+        this.scaleField     = scaleField;
+        this.nativeAddons   = nativeAddons;
+        this.addonLifecycle = addonLifecycle;
+        this.ownsAddon      = ownsAddon;
         addonLifecycle.RegisterListener(AddonEvent.PreSetup, OnPreSetup);
         try
         {
@@ -89,7 +94,7 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         ArgumentNullException.ThrowIfNull(ownsAddon);
         try
         {
-            var configFileField = typeof(AddonToolkitLibrary).GetField("AddonConfigFile", BindingFlags.Static | BindingFlags.NonPublic)
+            var configFileField = AddonConfigFileField
                                   ?? throw new MissingFieldException(typeof(AddonToolkitLibrary).FullName, "AddonConfigFile");
             var configFile = configFileField.GetValue(null)
                              ?? throw new InvalidOperationException("AddonToolkit 窗口配置尚未初始化。");
@@ -100,12 +105,11 @@ public sealed class NativeAddonScaleRestoration : IDisposable
             var configType = configsField.FieldType.GetGenericArguments()[1];
             var scale = configType.GetField("Scale")
                         ?? throw new MissingFieldException(configType.FullName, "Scale");
-            var addonsProperty = typeof(NativeAddon).GetProperty("CreatedAddons", BindingFlags.Static | BindingFlags.NonPublic)
+            var addonsProperty = CreatedAddonsProperty
                                  ?? throw new MissingMemberException(typeof(NativeAddon).FullName, "CreatedAddons");
             var addons = addonsProperty.GetValue(null) as IEnumerable<NativeAddon>
                          ?? throw new InvalidOperationException("AddonToolkit 原生窗口列表尚未初始化。");
-            var isOverlayAddon = typeof(NativeAddon).GetProperty("IsOverlayAddon", BindingFlags.Instance | BindingFlags.NonPublic);
-            return new(configs, scale, addons, isOverlayAddon, addonLifecycle, ownsAddon);
+            return new(configs, scale, addons, addonLifecycle, ownsAddon);
         }
         catch (Exception exception)
         {
@@ -146,7 +150,7 @@ public sealed class NativeAddonScaleRestoration : IDisposable
         foreach (var window in nativeAddons)
         {
             if ((AtkUnitBase*)window == addon)
-                return window.IgnoreGlobalScale || isOverlayAddonProperty?.GetValue(window) is true;
+                return window.IgnoreGlobalScale || IsOverlayAddonGetter?.Invoke(window) == true;
         }
 
         return false;

@@ -72,7 +72,7 @@ public sealed unsafe class NonEntityTargetVisibility(HookRegistry hookRegistry) 
 
     private void UpdateHook()
     {
-        if (overlayEnabled || blockOtherTreasureTargets || blockOtherTreasureAutomationTargets)
+        if (showNonEntityTargets || blockOtherTreasureTargets || blockOtherTreasureAutomationTargets)
         {
             GetIsTargetableHook ??= hookRegistry.Register<Character.Delegates.GetIsTargetable>(
                 GetIsTargetableSignature,

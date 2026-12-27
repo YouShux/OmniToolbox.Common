@@ -307,7 +307,7 @@ public sealed unsafe partial class ItemPreviewService
             return true;
         }
 
-        if (!itemPreviewTargets.TryGetValue(itemID, out var target))
+        if (!GetPreviewTargets().TryGetValue(itemID, out var target))
         {
             return false;
         }
@@ -470,20 +470,20 @@ public sealed unsafe partial class ItemPreviewService
             return true;
         }
 
-        const float tileSize = 192f;
-        const float tileGap = 8f;
+        const float TILE_SIZE = 192f;
+        const float TILE_GAP = 8f;
         var layers = new ItemPreviewLayer[icons.Count];
         for (var i = 0; i < icons.Count; i++)
         {
             layers[i] = new(
                 BuildImageTexturePath(icons[i], true),
-                new Vector2(i * (tileSize + tileGap), 0f),
-                new Vector2(tileSize));
+                new Vector2(i * (TILE_SIZE + TILE_GAP), 0f),
+                new Vector2(TILE_SIZE));
         }
 
         preview = new(
             layers,
-            new Vector2(icons.Count * tileSize + (icons.Count - 1) * tileGap, tileSize),
+            new Vector2(icons.Count * TILE_SIZE + (icons.Count - 1) * TILE_GAP, TILE_SIZE),
             ItemPreviewImageKind.FacePaint,
             isUnlocked);
         return true;

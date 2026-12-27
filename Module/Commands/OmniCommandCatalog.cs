@@ -326,6 +326,7 @@ public static class OmniCommandCatalog
         new("chatlogreplay", "日志回放", "", "打开聊天日志回放", "ChatFrameOptimization", OmniCommandArguments.None),
         new("lootrollhistory", "战利品记录", "", "切换显示战利品记录窗口", "LootRollHistory", OmniCommandArguments.None),
         new("mitigationmonitor", "减伤监控", "", "切换显示减伤监控窗口", "MitigationMonitor", OmniCommandArguments.None),
+        new("macroredirection", "宏重定向", "", "打开宏重定向配置窗口", "MacroRedirection", OmniCommandArguments.None),
         new("glamourmanager", "幻化管理", "", "打开幻化管理", "BetterGlamourManagement", OmniCommandArguments.None),
         new("cleartryon", "清理试穿", "", "清理试穿残留", "BetterGlamourManagement", OmniCommandArguments.None),
         new("armoirecheck", "收藏柜记录", "", "检查收藏柜收录记录", "ArmoireRecord", OmniCommandArguments.None),
@@ -364,6 +365,7 @@ public static class OmniCommandCatalog
         new("retainerbell", "一键交互雇员铃", "", "交互雇员铃", "OneClickRetainerBell", OmniCommandArguments.None),
         new("switchvnav", "自动切换寻路插件", "[navex|original]", "一键在原版 vnavmesh 与 Navex 之间切换，可附加 navex 或 original 指定目标版本", "AutoSwitchVnavmesh", OmniCommandArguments.Optional),
         new("itematlasplanner", "工坊", "", "打开物品百科工坊清单窗口", "ItemAtlas", OmniCommandArguments.None),
+        new("iteminfo", "物品信息", "[物品ID|名称]", "打开物品信息窗口，可指定物品 ID 或名称", "ItemAtlas", OmniCommandArguments.Optional),
         new("itematlassetup", "物品百科依赖一键配置", "", "自动卸载冲突旧版、安装或更新至最新版并启用“物品百科”依赖插件", "ItemAtlasPluginSetup", OmniCommandArguments.None),
         new("sendagentevent", "代理事件", "<AgentID> <事件类型> [参数...]", "发送指定 Agent 事件", null, OmniCommandArguments.Required)
     ]);

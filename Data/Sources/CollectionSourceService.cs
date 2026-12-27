@@ -38,7 +38,8 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private FrozenSet<uint>                                                  openingStageRestrictedItemIds;
     private uint[]?                                                          itemIds;
     private readonly CancellationTokenSource                                 categoryBuildCancellation;
-    private readonly Task                                                    exchangeCategoryTask;
+    private Task?                                                            exchangeCategoryTask;
+    private int                                                              exchangeBuildStarted;
     private FrozenDictionary<uint, uint>                                     itemCategoryMasks;
     private FrozenSet<uint>                                                  purchasableItemIds            = EmptyItemIDs;
     private long                                                             revision;
@@ -195,7 +196,6 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         relicAchievementIds = relicAchievements.ToFrozenDictionary();
         cancellationToken.ThrowIfCancellationRequested();
         categoryBuildCancellation = new();
-        exchangeCategoryTask      = Task.Run(() => BuildExchangeCategoriesAsync(categoryBuildCancellation.Token));
     }
 
     public long Revision => Interlocked.Read(ref revision);
@@ -279,7 +279,25 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    public bool IsExchangeIndexBuilding => !exchangeCategoryTask.IsCompleted;
+    public bool IsExchangeIndexBuilding =>
+        Volatile.Read(ref exchangeCategoryTask) is { IsCompleted: false };
+
+    private void EnsureExchangeCategoriesStarted()
+    {
+        if (Volatile.Read(ref exchangeBuildStarted) != 0)
+            return;
+
+        lock (disposalLock)
+        {
+            if (disposal is not null || exchangeBuildStarted != 0)
+                return;
+
+            Volatile.Write(ref exchangeBuildStarted, 1);
+            Volatile.Write(
+                ref exchangeCategoryTask,
+                Task.Run(() => BuildExchangeCategoriesAsync(categoryBuildCancellation.Token)));
+        }
+    }
 
     public IReadOnlyList<CollectionSource> GetItemSources(uint itemID)
     {
@@ -317,20 +335,30 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     public IReadOnlyList<BlueSpellSource> GetBlueSpellRows(uint actionID) =>
         blueSpellRows.GetValueOrDefault(actionID, []);
 
-    public IReadOnlySet<CollectionSourceCategory> GetItemCategories(uint itemID) =>
-        Volatile.Read(ref itemCategoryMasks).TryGetValue(itemID, out var mask) && mask != 0
+    public IReadOnlySet<CollectionSourceCategory> GetItemCategories(uint itemID)
+    {
+        EnsureExchangeCategoriesStarted();
+        return Volatile.Read(ref itemCategoryMasks).TryGetValue(itemID, out var mask) && mask != 0
             ? CategorySetsByMask.GetOrAdd(mask, BuildCategorySet)
             : EmptyCategories;
+    }
 
-    public bool IsOpeningStageRestricted(uint itemID) =>
-        Volatile.Read(ref openingStageRestrictedItemIds).Contains(itemID);
+    public bool IsOpeningStageRestricted(uint itemID)
+    {
+        EnsureExchangeCategoriesStarted();
+        return Volatile.Read(ref openingStageRestrictedItemIds).Contains(itemID);
+    }
 
-    public ItemAvailability GetItemAvailability(uint itemID) =>
-        unobtainableItemIds.Contains(itemID) || RetiredArdentEquipmentIDs.Contains(itemID)
-            ? ItemAvailability.Unobtainable
-            : Volatile.Read(ref purchasableItemIds).Contains(itemID)
-                ? ItemAvailability.Purchasable
-                : ItemAvailability.Obtainable;
+    public ItemAvailability GetItemAvailability(uint itemID)
+    {
+        if (unobtainableItemIds.Contains(itemID) || RetiredArdentEquipmentIDs.Contains(itemID))
+            return ItemAvailability.Unobtainable;
+
+        EnsureExchangeCategoriesStarted();
+        return Volatile.Read(ref purchasableItemIds).Contains(itemID)
+            ? ItemAvailability.Purchasable
+            : ItemAvailability.Obtainable;
+    }
 
     public bool TryGetRelicAchievementID
     (
@@ -356,7 +384,8 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         {
             try
             {
-                await exchangeCategoryTask.ConfigureAwait(false);
+                if (Volatile.Read(ref exchangeCategoryTask) is { } runningTask)
+                    await runningTask.ConfigureAwait(false);
             }
             finally
             {

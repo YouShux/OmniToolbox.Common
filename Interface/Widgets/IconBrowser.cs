@@ -39,7 +39,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
     internal static string? GetBuiltInIconPath(uint iconID) => iconID switch
     {
         CUSTOM_ICON_ID => CustomIconPath,
-        LauncherIconID => LauncherIconPath,
+        LAUNCHER_ICON_ID => LauncherIconPath,
         _ => null
     };
 
@@ -47,7 +47,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
     {
         if (iconID == CUSTOM_ICON_ID)
             return (CustomIconTexture ??= DalamudServices.TextureProvider.GetFromFile(CustomIconPath)).GetWrapOrDefault();
-        if (iconID == LauncherIconID)
+        if (iconID == LAUNCHER_ICON_ID)
             return (LauncherIconTexture ??= DalamudServices.TextureProvider.GetFromFile(LauncherIconPath)).GetWrapOrDefault();
         return GetCachedGameIconTexture(iconID, false, false)?.GetWrapOrEmpty();
     }
@@ -546,7 +546,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
         if (tab.LabelKey == "IconBrowser.Tab.Featured")
         {
             cache.Add((int)CUSTOM_ICON_ID);
-            cache.Add((int)LauncherIconID);
+            cache.Add((int)LAUNCHER_ICON_ID);
         }
         if (tab.LabelKey == "IconBrowser.Tab.MapSymbols")
         {
@@ -621,7 +621,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
             filteredGameIcons.Add((int)CUSTOM_ICON_ID);
         if (OmniLoc.Get("IconBrowser.LauncherIcon").Contains(gameIconFilter, StringComparison.OrdinalIgnoreCase) ||
             "XIVLauncherCN".Contains(gameIconFilter, StringComparison.OrdinalIgnoreCase))
-            filteredGameIcons.Add((int)LauncherIconID);
+            filteredGameIcons.Add((int)LAUNCHER_ICON_ID);
         if (mapSymbolIcons is not null)
             foreach (var symbol in mapSymbolIcons)
                 if (symbol.Value.Contains(gameIconFilter, StringComparison.OrdinalIgnoreCase) && IconExists((uint)symbol.Key))
@@ -834,7 +834,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
             var iconName = ((uint)icon) switch
             {
                 CUSTOM_ICON_ID => OmniLoc.Get("IconBrowser.CustomIcon"),
-                LauncherIconID => OmniLoc.Get("IconBrowser.LauncherIcon"),
+                LAUNCHER_ICON_ID => OmniLoc.Get("IconBrowser.LauncherIcon"),
                 _ => null
             };
             OmniControls.HelpTooltip(iconName is not null
@@ -1072,7 +1072,7 @@ public sealed class IconBrowser : IEscapeClosableWindow
     // 插件内置图标使用独立标识，不占用游戏图标 ID。
     internal const uint CUSTOM_ICON_ID = int.MaxValue - 1;
 
-    internal const uint LauncherIconID = int.MaxValue;
+    internal const uint LAUNCHER_ICON_ID = int.MaxValue;
 
     #endregion
 }

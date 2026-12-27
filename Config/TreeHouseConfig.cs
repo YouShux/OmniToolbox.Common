@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -6,26 +7,7 @@ namespace OmniToolbox.Config;
 
 public sealed class TreeHouseConfig
 {
-    internal static readonly string[] DefaultEnabledModuleNames =
-    [
-        "ItemPriceQuery",
-        "ItemAtlas",
-        "ItemCollection",
-        "ItemMonitor",
-        "ItemPreview",
-        "VoidMarketBoard",
-        "VoidNPCShop",
-        "VoidGlamourStation",
-        "VoidFreeCompanyChest",
-        "FastWorldTravel",
-        "BetterTeleportManagement",
-        "AutoMount",
-        "AutoTalkSkip",
-        "AutoCutsceneSkip",
-        "AutoConfirmAreaTravel",
-        "FastSearchResults",
-        "AutoMemoryCleanup"
-    ];
+    private static readonly ConditionalWeakTable<Type, ResettableMembers> ResettableMembersCache = new();
 
     private readonly Dictionary<string, object> moduleConfigs = new(StringComparer.Ordinal);
 
@@ -34,15 +16,8 @@ public sealed class TreeHouseConfig
 
     public Dictionary<string, bool> ModuleStates { get; set; } = new(StringComparer.Ordinal)
     {
-        ["ItemPriceQuery"] = true,
-        ["ItemAtlas"] = true,
-        ["ItemCollection"] = true,
-        ["ItemMonitor"] = true,
-        ["ItemPreview"] = true,
-        ["VoidMarketBoard"] = true,
-        ["VoidNPCShop"] = true,
-        ["ItemManagement"] = false,
-        ["FastWorldTravel"] = true
+        ["AutoMemoryCleanup"] = true,
+        ["ItemManagement"] = false
     };
 
     public HashSet<string> Favorites { get; set; } = new(StringComparer.Ordinal);
@@ -65,13 +40,8 @@ public sealed class TreeHouseConfig
         bool   enabled
     ) => ModuleStates[ModuleRenameMap.Resolve(moduleName)] = enabled;
 
-    public void EnsureDefaultModuleStates(bool enabled)
-    {
-        foreach (var moduleName in DefaultEnabledModuleNames)
-        {
-            ModuleStates.TryAdd(moduleName, enabled);
-        }
-    }
+    public void EnsureDefaultModuleStates() =>
+        ModuleStates.TryAdd("AutoMemoryCleanup", true);
 
     public T GetOrCreate<T>(string moduleName) where T : class, new()
     {
@@ -185,27 +155,30 @@ public sealed class TreeHouseConfig
         var type = config.GetType();
         var defaults = Activator.CreateInstance(type)
             ?? throw new InvalidOperationException($"Unable to create default settings for {moduleName}.");
-        foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
-        {
-            if (!field.IsInitOnly && !field.IsLiteral)
-            {
-                field.SetValue(config, field.GetValue(defaults));
-            }
-        }
-
-        foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
-        {
-            if (property.CanRead &&
-                property.CanWrite &&
-                property.GetMethod is { IsStatic: false } &&
-                property.GetIndexParameters().Length == 0)
-            {
-                property.SetValue(config, property.GetValue(defaults));
-            }
-        }
+        var members = ResettableMembersCache.GetValue(type, static targetType => new(
+            targetType.GetFields(BindingFlags.Instance | BindingFlags.Public)
+                .Where(static field => !field.IsInitOnly && !field.IsLiteral)
+                .ToArray(),
+            targetType.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(static property =>
+                    property.CanRead &&
+                    property.CanWrite &&
+                    property.GetMethod is { IsStatic: false } &&
+                    property.GetIndexParameters().Length == 0)
+                .ToArray()));
+        foreach (var field in members.Fields)
+            field.SetValue(config, field.GetValue(defaults));
+        foreach (var property in members.Properties)
+            property.SetValue(config, property.GetValue(defaults));
 
         return true;
     }
+
+    private sealed record ResettableMembers
+    (
+        FieldInfo[]    Fields,
+        PropertyInfo[] Properties
+    );
 
     public void SetRawModuleConfig
     (

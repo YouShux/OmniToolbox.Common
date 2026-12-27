@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -10,10 +11,19 @@ namespace OmniToolbox.Config;
 
 internal static class CollectibleConfigJSON
 {
+    // 使用弱键表缓存可卸载 ALC 内的配置契约，模块卸载时随类型一并回收。
+    private static readonly ConditionalWeakTable<Type, object>                  ValidatedTypes    = new();
+    private static readonly ConditionalWeakTable<Type, Member[]>                CachedMembers     = new();
+    private static readonly ConditionalWeakTable<Type, StrongBox<ConstructorInfo?>> CachedCtors   = new();
+    private static readonly ConditionalWeakTable<Type, PairAccessors>           CachedPairs       = new();
+    private static readonly ConditionalWeakTable<Type, CollectionAccessors>     CachedCollections = new();
+
     internal static void Validate(Type type)
     {
-        if (UsesCollectibleModuleContract(type))
-            Validate(type, []);
+        if (!UsesCollectibleModuleContract(type) || ValidatedTypes.TryGetValue(type, out _))
+            return;
+        Validate(type, []);
+        ValidatedTypes.TryAdd(type, string.Empty);
     }
 
     internal static void Validate(object value)
@@ -149,11 +159,9 @@ internal static class CollectibleConfigJSON
                 {
                     if (pair is null)
                         throw Unsupported(type, "dictionary entries cannot be null");
-                    var pairType = pair.GetType();
-                    var keyMember = pairType.GetProperty("Key")
-                        ?? throw Unsupported(type, "dictionary entries must expose Key");
-                    var valueMember = pairType.GetProperty("Value")
-                        ?? throw Unsupported(type, "dictionary entries must expose Value");
+                    var (keyMember, valueMember) = CachedPairs.GetValue(pair.GetType(), pairType => new(
+                        pairType.GetProperty("Key") ?? throw Unsupported(type, "dictionary entries must expose Key"),
+                        pairType.GetProperty("Value") ?? throw Unsupported(type, "dictionary entries must expose Value")));
                     var key = keyMember.GetValue(pair)
                         ?? throw Unsupported(type, "dictionary keys cannot be null");
                     var name = Convert.ToString(key, CultureInfo.InvariantCulture)
@@ -216,10 +224,8 @@ internal static class CollectibleConfigJSON
         {
             if (token is not JObject json)
                 throw Unsupported(type, "expected a JSON object");
-            var concrete = CollectionType(type, valueType, keyType);
+            var (concrete, add) = CollectionContract(type, valueType, keyType);
             var dictionary = Create(concrete);
-            var add = concrete.GetMethod("Add", [keyType, valueType])
-                ?? throw Unsupported(type, "the dictionary has no public Add method");
             foreach (var property in json.Properties())
                 add.Invoke(dictionary, [ReadKey(property.Name, keyType), Read(property.Value, valueType, depth + 1)]);
             return dictionary;
@@ -235,10 +241,8 @@ internal static class CollectibleConfigJSON
                     result.SetValue(Read(array[index], elementType, depth + 1), index);
                 return result;
             }
-            var concrete = CollectionType(type, elementType, null);
+            var (concrete, add) = CollectionContract(type, elementType, null);
             var collection = Create(concrete);
-            var add = concrete.GetMethod("Add", [elementType])
-                ?? throw Unsupported(type, "the collection has no public Add method");
             foreach (var item in array)
                 add.Invoke(collection, [Read(item, elementType, depth + 1)]);
             return collection;
@@ -266,7 +270,10 @@ internal static class CollectibleConfigJSON
         return instance;
     }
 
-    private static Member[] Members(Type type)
+    private static Member[] Members(Type type) =>
+        CachedMembers.GetValue(type, BuildMembers);
+
+    private static Member[] BuildMembers(Type type)
     {
         var optIn = false;
         var attribute = Attributes(type).FirstOrDefault(static attribute => attribute.AttributeType == typeof(JsonObjectAttribute));
@@ -335,7 +342,10 @@ internal static class CollectibleConfigJSON
         return [.. result];
     }
 
-    private static ConstructorInfo? Constructor(Type type)
+    private static ConstructorInfo? Constructor(Type type) =>
+        CachedCtors.GetValue(type, static targetType => new(ResolveConstructor(targetType))).Value;
+
+    private static ConstructorInfo? ResolveConstructor(Type type)
     {
         if (type.IsValueType)
             return null;
@@ -444,22 +454,34 @@ internal static class CollectibleConfigJSON
         Type  type,
         Type  element,
         Type? key
-    )
-    {
-        var concrete = type;
-        if (type.IsInterface)
+    ) => CollectionContract(type, element, key).Concrete;
+
+    private static CollectionAccessors CollectionContract
+    (
+        Type  type,
+        Type  element,
+        Type? key
+    ) =>
+        CachedCollections.GetValue(type, targetType =>
         {
-            concrete = key is not null ? typeof(Dictionary<,>).MakeGenericType(key, element)
-                : type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(ISet<>) || type.GetGenericTypeDefinition() == typeof(IReadOnlySet<>))
-                    ? typeof(HashSet<>).MakeGenericType(element) : typeof(List<>).MakeGenericType(element);
-            if (!type.IsAssignableFrom(concrete))
-                throw Unsupported(type, "the collection interface has no supported concrete representation");
-        }
-        if (concrete.IsAbstract || concrete.GetConstructor(Type.EmptyTypes) is null ||
-            concrete.GetMethod("Add", key is null ? [element] : [key, element]) is null)
-            throw Unsupported(type, "collections require a public parameterless constructor and Add method");
-        return concrete;
-    }
+            var concrete = targetType;
+            if (targetType.IsInterface)
+            {
+                concrete = key is not null ? typeof(Dictionary<,>).MakeGenericType(key, element)
+                    : targetType.IsGenericType && (targetType.GetGenericTypeDefinition() == typeof(ISet<>) || targetType.GetGenericTypeDefinition() == typeof(IReadOnlySet<>))
+                        ? typeof(HashSet<>).MakeGenericType(element) : typeof(List<>).MakeGenericType(element);
+                if (!targetType.IsAssignableFrom(concrete))
+                    throw Unsupported(targetType, "the collection interface has no supported concrete representation");
+            }
+            if (concrete.IsAbstract || concrete.GetConstructor(Type.EmptyTypes) is null ||
+                concrete.GetMethod("Add", key is null ? [element] : [key, element]) is not { } addMethod)
+                throw Unsupported(targetType, "collections require a public parameterless constructor and Add method");
+            return new(concrete, addMethod);
+        });
+
+    private sealed record PairAccessors(PropertyInfo Key, PropertyInfo Value);
+
+    private sealed record CollectionAccessors(Type Concrete, MethodInfo AddMethod);
 
     private static bool IsScalar(Type type) => type.IsEnum || type.IsPrimitive || type == typeof(string) ||
         type == typeof(decimal) || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(Guid) ||

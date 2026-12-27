@@ -265,67 +265,192 @@ public static class OmniLoc
 
     private static CompiledBundleTextSource ReadCompiledBundle(Func<Stream> openBundle)
     {
-        using var compressedStream = openBundle();
-        var (keys, catalogs) = ParseCompiledBundle(compressedStream);
-        if (!catalogs.ContainsKey(UILanguage.SimplifiedChinese) || !catalogs.ContainsKey(UILanguage.TraditionalChinese))
-            throw new InvalidDataException("Localization requires Simplified and Traditional source catalogs.");
-
-        var validated = new Dictionary<UILanguage, FrozenDictionary<string, string>>();
-        foreach (var language in UILanguages.All)
-        {
-            var required = language is UILanguage.SimplifiedChinese or UILanguage.TraditionalChinese;
-            var texts = catalogs.TryGetValue(language, out var entries) ? entries : FrozenDictionary<string, string>.Empty;
-            validated.Add(language, XliffResourceParser.CopyTexts(texts, !required));
-        }
-        var source = validated[UILanguage.SimplifiedChinese];
-        foreach (var language in UILanguages.All.Where(static language => language != UILanguage.SimplifiedChinese))
-            XliffResourceParser.ValidateTranslation(source, validated[language], language == UILanguage.TraditionalChinese);
-
-        var keyToIndex = new Dictionary<string, int>(keys.Length, StringComparer.Ordinal);
-        var keyLanguageMasks = new byte[keys.Length];
-        for (var index = 0; index < keys.Length; index++)
-        {
-            var key = keys[index];
-            keyToIndex.Add(key, index);
-            byte mask = 0;
-            foreach (var language in UILanguages.All)
-            {
-                if (validated[language].TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text))
-                    mask |= (byte)(1 << (int)language);
-            }
-            keyLanguageMasks[index] = mask;
-        }
-
-        var completeLanguages = validated
-            .Where(pair => pair.Value.Count == source.Count && pair.Value.Values.All(static text => !string.IsNullOrWhiteSpace(text)))
-            .Select(static pair => pair.Key)
-            .ToFrozenSet();
-
         var initialLanguage = CurrentLanguage;
-        var activeTexts = new string?[keys.Length];
-        var initialCatalog = validated[initialLanguage];
-        for (var index = 0; index < keys.Length; index++)
-        {
-            if (initialCatalog.TryGetValue(keys[index], out var text) && !string.IsNullOrWhiteSpace(text))
-                activeTexts[index] = text;
-        }
+        using var compressedStream = openBundle();
+        var (keyToIndex, keyLanguageMasks, completeLanguages, activeTexts) =
+            ParseCompiledBundleInitial(compressedStream, initialLanguage);
+        return new(
+            openBundle,
+            keyToIndex,
+            keyLanguageMasks,
+            completeLanguages,
+            initialLanguage,
+            activeTexts,
+            new string?[UILanguages.All.Count][]);
+    }
 
-        var nonActiveStrong = new string?[UILanguages.All.Count][];
-        foreach (var language in UILanguages.All)
+    private static (
+        FrozenDictionary<string, int> KeyToIndex,
+        byte[] KeyLanguageMasks,
+        FrozenSet<UILanguage> CompleteLanguages,
+        string?[] ActiveTexts) ParseCompiledBundleInitial
+    (
+        Stream     compressedStream,
+        UILanguage initialLanguage
+    )
+    {
+        using var decompressed = new MemoryStream();
+        using (var brotli = new BrotliStream(compressedStream, CompressionMode.Decompress, leaveOpen: true))
         {
-            if (language == initialLanguage)
-                continue;
-            var catalog = validated[language];
-            var texts = new string?[keys.Length];
-            for (var index = 0; index < keys.Length; index++)
+            var buffer = new byte[65536];
+            int read;
+            while ((read = brotli.Read(buffer, 0, buffer.Length)) > 0)
             {
-                if (catalog.TryGetValue(keys[index], out var text) && !string.IsNullOrWhiteSpace(text))
-                    texts[index] = text;
+                if (decompressed.Length + read > MAX_COMPILED_BUNDLE_BYTES)
+                    throw new InvalidDataException("Compiled localization bundle is too large.");
+                decompressed.Write(buffer, 0, read);
             }
-            nonActiveStrong[(int)language] = texts;
         }
 
-        return new(openBundle, keyToIndex.ToFrozenDictionary(StringComparer.Ordinal), keyLanguageMasks, completeLanguages, initialLanguage, activeTexts, nonActiveStrong);
+        decompressed.Position = 0;
+        try
+        {
+            using var reader = new BinaryReader(decompressed, Encoding.UTF8, leaveOpen: true);
+            var magic = reader.ReadBytes(4);
+            if (magic.Length != 4 || magic[0] != (byte)'O' || magic[1] != (byte)'L' || magic[2] != (byte)'O' || magic[3] != (byte)'C')
+                throw new InvalidDataException("Invalid compiled localization bundle header.");
+            if (reader.ReadByte() != 1)
+                throw new InvalidDataException("Unsupported compiled localization bundle version.");
+
+            var keyCount = reader.Read7BitEncodedInt();
+            if (keyCount is <= 0 or > MAX_LOCALIZATION_KEYS)
+                throw new InvalidDataException("Invalid compiled localization key count.");
+
+            var keyToIndex = new Dictionary<string, int>(keyCount, StringComparer.Ordinal);
+            for (var index = 0; index < keyCount; index++)
+                keyToIndex.Add(reader.ReadString(), index);
+
+            var languageCount = reader.Read7BitEncodedInt();
+            if (languageCount is < 2 or > 16)
+                throw new InvalidDataException("Invalid compiled localization language count.");
+
+            var keyLanguageMasks = new byte[keyCount];
+            var activeTexts = new string?[keyCount];
+            var validCounts = new int[UILanguages.All.Count];
+            var seenLanguages = new HashSet<UILanguage>();
+            var rawBuffer = decompressed.GetBuffer();
+
+            for (var langIndex = 0; langIndex < languageCount; langIndex++)
+            {
+                var language = (UILanguage)reader.ReadByte();
+                if (!Enum.IsDefined(language) || !seenLanguages.Add(language))
+                    throw new InvalidDataException("Invalid or duplicate language in compiled localization bundle.");
+                var entryCount = reader.Read7BitEncodedInt();
+                if (entryCount < 0 || entryCount > keyCount)
+                    throw new InvalidDataException("Invalid compiled localization entry count.");
+                var mode = reader.ReadByte();
+                var keep = language == initialLanguage;
+                var bit = (byte)(1 << (int)language);
+                var validCount = 0;
+
+                if (mode == 0)
+                {
+                    if (entryCount != keyCount)
+                        throw new InvalidDataException("Dense compiled localization catalog count mismatch.");
+                    for (var index = 0; index < keyCount; index++)
+                    {
+                        if (keep)
+                        {
+                            var text = reader.ReadString();
+                            if (!string.IsNullOrWhiteSpace(text))
+                            {
+                                activeTexts[index] = text;
+                                keyLanguageMasks[index] |= bit;
+                                validCount++;
+                            }
+                        }
+                        else if (ReadAndSkipHasNonWhiteSpaceUtf8(reader, rawBuffer))
+                        {
+                            keyLanguageMasks[index] |= bit;
+                            validCount++;
+                        }
+                    }
+                }
+                else if (mode == 1)
+                {
+                    for (var index = 0; index < entryCount; index++)
+                    {
+                        var keyIndex = reader.Read7BitEncodedInt();
+                        if ((uint)keyIndex >= (uint)keyCount)
+                            throw new InvalidDataException("Compiled localization key index out of range.");
+                        if (keep)
+                        {
+                            var text = reader.ReadString();
+                            if (!string.IsNullOrWhiteSpace(text))
+                            {
+                                activeTexts[keyIndex] = text;
+                                keyLanguageMasks[keyIndex] |= bit;
+                                validCount++;
+                            }
+                        }
+                        else if (ReadAndSkipHasNonWhiteSpaceUtf8(reader, rawBuffer))
+                        {
+                            keyLanguageMasks[keyIndex] |= bit;
+                            validCount++;
+                        }
+                    }
+                }
+                else
+                {
+                    throw new InvalidDataException("Unsupported compiled localization storage mode.");
+                }
+
+                if ((uint)(int)language < (uint)validCounts.Length)
+                    validCounts[(int)language] = validCount;
+            }
+
+            if (decompressed.Position != decompressed.Length)
+                throw new InvalidDataException("Unexpected trailing data in compiled localization bundle.");
+            if (!seenLanguages.Contains(UILanguage.SimplifiedChinese) || !seenLanguages.Contains(UILanguage.TraditionalChinese))
+                throw new InvalidDataException("Localization requires Simplified and Traditional source catalogs.");
+
+            var sourceCount = validCounts[(int)UILanguage.SimplifiedChinese];
+            var completeLanguages = UILanguages.All
+                .Where(language => (uint)(int)language < (uint)validCounts.Length && validCounts[(int)language] == sourceCount)
+                .ToFrozenSet();
+
+            return (keyToIndex.ToFrozenDictionary(StringComparer.Ordinal), keyLanguageMasks, completeLanguages, activeTexts);
+        }
+        catch (EndOfStreamException exception)
+        {
+            throw new InvalidDataException("Truncated compiled localization bundle.", exception);
+        }
+    }
+
+    private static bool ReadAndSkipHasNonWhiteSpaceUtf8
+    (
+        BinaryReader reader,
+        byte[]       rawBuffer
+    )
+    {
+        var byteLength = reader.Read7BitEncodedInt();
+        var start = reader.BaseStream.Position;
+        if (byteLength < 0 || start + byteLength > reader.BaseStream.Length)
+            throw new EndOfStreamException("Compiled localization string exceeds bundle length.");
+        reader.BaseStream.Position = start + byteLength;
+        if (byteLength == 0)
+            return false;
+
+        var span = rawBuffer.AsSpan((int)start, byteLength);
+        while (!span.IsEmpty)
+        {
+            var b = span[0];
+            if (b < 0x80)
+            {
+                if (!char.IsWhiteSpace((char)b))
+                    return true;
+                span = span[1..];
+                continue;
+            }
+
+            if (Rune.DecodeFromUtf8(span, out var rune, out var consumed) != System.Buffers.OperationStatus.Done || consumed <= 0)
+                return true;
+            if (!Rune.IsWhiteSpace(rune))
+                return true;
+            span = span[consumed..];
+        }
+
+        return false;
     }
 
     private static string?[] ParseCompiledBundleLanguage

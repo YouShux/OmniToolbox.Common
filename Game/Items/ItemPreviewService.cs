@@ -1,3 +1,4 @@
+using System.Threading;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin.Services;
@@ -10,7 +11,9 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Lumina.Excel.Sheets;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.Lumina;
+using OmenTools.OmenService;
 using OmniToolbox.Collections;
+using OmniToolbox.Data;
 using OmniToolbox.Notifications;
 using OmniToolbox.UI;
 
@@ -18,7 +21,9 @@ namespace OmniToolbox.Items;
 
 public sealed unsafe partial class ItemPreviewService : IDisposable
 {
-    private readonly Dictionary<uint, PreviewTarget>                               itemPreviewTargets;
+    private readonly GameItemSnapshot?                                             itemSnapshot;
+    private readonly object                                                        previewIndexSync            = new();
+    private Dictionary<uint, PreviewTarget>?                                       itemPreviewTargets;
     private readonly Dictionary<DrawDataContainer.EquipmentSlot, EquipmentModelId> originalEquipment           = [];
     private readonly Dictionary<DrawDataContainer.WeaponSlot, WeaponModelId>       originalWeapons             = [];
     private ushort?                                                                originalGlassesID;
@@ -34,21 +39,43 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
     private BardingPreviewState?                                                   originalBardingState;
     private uint                                                                   lastTerritoryID;
     private nint                                                                   lastPlayerAddress;
+    private bool                                                                   watchersRegistered;
 
     public ItemPreviewService()
+        : this(null)
     {
-        itemPreviewTargets = BuildPreviewIndex();
-        lastTerritoryID    = DalamudServices.ClientState.TerritoryType;
-        lastPlayerAddress  = GetLocalPlayerAddress();
+    }
+
+    internal ItemPreviewService(GameItemSnapshot? itemSnapshot)
+    {
+        this.itemSnapshot = itemSnapshot;
+        lastTerritoryID   = DalamudServices.ClientState.TerritoryType;
+        lastPlayerAddress = GetLocalPlayerAddress();
+    }
+
+    private Dictionary<uint, PreviewTarget> GetPreviewTargets()
+    {
+        if (Volatile.Read(ref itemPreviewTargets) is { } existing)
+            return existing;
+
+        lock (previewIndexSync)
+        {
+            if (itemPreviewTargets is { } cached)
+                return cached;
+
+            var built = BuildPreviewIndex(itemSnapshot);
+            Volatile.Write(ref itemPreviewTargets, built);
+            return built;
+        }
     }
 
     public bool CanTryOn(uint? itemID) =>
         itemID is { } id &&
-        itemPreviewTargets.TryGetValue(id, out var target) &&
+        GetPreviewTargets().TryGetValue(id, out var target) &&
         target.Type == CollectionType.Equipment;
 
     public bool CanPreview(uint? itemID) =>
-        itemID is { } id && itemPreviewTargets.ContainsKey(id);
+        itemID is { } id && GetPreviewTargets().ContainsKey(id);
 
     public bool CanPreview(CollectionEntry item) =>
         item.Type == CollectionType.Equipment
@@ -87,7 +114,7 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
     }
 
     public bool Preview(uint itemID) =>
-        itemPreviewTargets.TryGetValue(itemID, out var target) && Preview(target);
+        GetPreviewTargets().TryGetValue(itemID, out var target) && Preview(target);
 
     public bool Preview(CollectionEntry item) =>
         CanPreview(item) && Preview(
@@ -99,6 +126,7 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
     {
         if (!HasDirectPreview())
         {
+            UnregisterWatchers();
             return;
         }
 
@@ -112,6 +140,34 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
         ClearPreview();
         lastTerritoryID   = territoryID;
         lastPlayerAddress = playerAddress;
+    }
+
+    private void OnTerritoryChanged(uint _) => Tick(DalamudServices.Framework);
+
+    private void OnLogout(int type, int code) => ClearPreview();
+
+    private void RegisterWatchers()
+    {
+        if (watchersRegistered || DalamudServices.IsUnloading)
+            return;
+
+        if (!FrameworkManager.Instance().Reg(Tick, 200))
+            return;
+
+        DalamudServices.ClientState.TerritoryChanged += OnTerritoryChanged;
+        DalamudServices.ClientState.Logout           += OnLogout;
+        watchersRegistered                            = true;
+    }
+
+    private void UnregisterWatchers()
+    {
+        if (!watchersRegistered)
+            return;
+
+        watchersRegistered                            = false;
+        DalamudServices.ClientState.TerritoryChanged -= OnTerritoryChanged;
+        DalamudServices.ClientState.Logout           -= OnLogout;
+        FrameworkManager.Instance().Unreg(Tick);
     }
 
     public void ClearPreviewResidue()
@@ -137,6 +193,7 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
     {
         if (!HasDirectPreview())
         {
+            UnregisterWatchers();
             return;
         }
 
@@ -236,11 +293,16 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
         previewHairstyleFeatureID   = null;
         originalEmoteState          = null;
         originalBardingState        = null;
+        UnregisterWatchers();
     }
 
-    public void Dispose() => ClearPreview();
+    public void Dispose()
+    {
+        ClearPreview();
+        UnregisterWatchers();
+    }
 
-    private static Dictionary<uint, PreviewTarget> BuildPreviewIndex()
+    private static Dictionary<uint, PreviewTarget> BuildPreviewIndex(GameItemSnapshot? itemSnapshot)
     {
         var targets = new Dictionary<uint, PreviewTarget>();
         var emotesByUnlockLink = new Dictionary<uint, uint>();
@@ -269,7 +331,10 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
             }
         }
 
-        foreach (var item in LuminaGetter.Get<Item>())
+        var items = itemSnapshot is not null
+            ? (IEnumerable<Item>)itemSnapshot.ItemsByID.Values
+            : LuminaGetter.Get<Item>();
+        foreach (var item in items)
         {
             if (item.RowId == 0)
             {
@@ -848,13 +913,13 @@ public sealed unsafe partial class ItemPreviewService : IDisposable
 
     private void TrackPreviewOwner()
     {
-        if (HasDirectPreview())
+        if (!HasDirectPreview())
         {
-            return;
+            lastTerritoryID   = DalamudServices.ClientState.TerritoryType;
+            lastPlayerAddress = GetLocalPlayerAddress();
         }
 
-        lastTerritoryID   = DalamudServices.ClientState.TerritoryType;
-        lastPlayerAddress = GetLocalPlayerAddress();
+        RegisterWatchers();
     }
 
     private bool HasDirectPreview() =>

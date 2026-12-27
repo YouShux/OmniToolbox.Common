@@ -61,5 +61,6 @@ public enum ItemInventoryLocation : ushort
     FreeCompanyChest = 1 << 7,
     RetainerMarket = 1 << 8,
     HousingStoreroom = 1 << 9,
-    Gearset = 1 << 10
+    Gearset = 1 << 10,
+    RetainerEquipped = 1 << 11
 }

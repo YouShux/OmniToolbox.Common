@@ -31,7 +31,6 @@ public static class PluginDependencies
         betterTeleportManagementEnabled = checker;
 
     // 兼容已发布云模块通过反射绑定该入口。
-    [System.Reflection.Obfuscation(Feature = "renaming", Exclude = true)]
     public static bool IsAutoSwitchVnavmeshEnabled() => true;
 
     public static bool IsAutoTalkSkipEnabled() =>
@@ -82,9 +81,9 @@ public static class PluginDependencies
         if (!NavexNavigation.IsPluginEnabled())
             return "vnavmesh_unavailable";
 
-        const string isReady = "Navex.Nav.IsReady";
-        return DalamudServices.PluginInterface.GetIpcSubscriber<bool>(isReady).HasFunction
-            ? null : $"navigation_ipc_unavailable:{isReady}";
+        const string IS_READY = "Navex.Nav.IsReady";
+        return DalamudServices.PluginInterface.GetIpcSubscriber<bool>(IS_READY).HasFunction
+            ? null : $"navigation_ipc_unavailable:{IS_READY}";
     }
 
     internal static string? DescribeFailure(string failure)

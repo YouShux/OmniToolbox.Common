@@ -129,14 +129,16 @@ public sealed class DalamudServices
             UI.Controls.TerritorySelector.ClearDisplayCaches();
         });
         pluginInterface.Create<DalamudServices>();
+        BindPluginInterface(pluginInterface);
+    }
+
+    public static void BindPluginInterface(IDalamudPluginInterface pluginInterface)
+    {
         PluginInterface = pluginInterface;
         Hook = pluginInterface.GetService(typeof(IGameInteropProvider)) as IGameInteropProvider
             ?? throw new InvalidOperationException("Game interop service is unavailable.");
     }
 
-    internal static object? GetInternalService(string fullName)
-    {
-        var serviceType = typeof(IDalamudPluginInterface).Assembly.GetType(fullName);
-        return serviceType is null ? null : PluginInterface.GetService(serviceType);
-    }
+    internal static object? GetInternalService(string fullName) =>
+        TreeTools.Dalamud.DalamudPluginInternals.GetInternalService(fullName);
 }

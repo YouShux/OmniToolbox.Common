@@ -13,6 +13,8 @@ using Dalamud.Plugin.Internal.Types.Manifest;
 using OmenTools.Dalamud;
 using OmenTools.OmenService;
 using OmniToolbox.IO;
+using TreeTools.Dalamud;
+using TreeTools.IO;
 using TreeTools.Lifecycle;
 
 namespace OmniToolbox.Interface.Icons;
@@ -20,9 +22,9 @@ namespace OmniToolbox.Interface.Icons;
 internal static class PluginIconResolver
 {
     private static readonly object?                                      ImageCache               =
-        DalamudServices.GetInternalService("Dalamud.Interface.Internal.Windows.PluginImageCache");
+        DalamudPluginInternals.GetInternalService("Dalamud.Interface.Internal.Windows.PluginImageCache");
     private static readonly object?                                      PluginManager            =
-        DalamudServices.GetInternalService("Dalamud.Plugin.Internal.PluginManager");
+        DalamudPluginInternals.GetInternalService("Dalamud.Plugin.Internal.PluginManager");
     private static readonly PropertyInfo?                                AvailablePluginsProperty = PluginManager?.GetType()
         .GetProperty("AvailablePlugins", INSTANCE_MEMBER_FLAGS);
     private static readonly PropertyInfo?                                PluginsReadyProperty     = PluginManager?.GetType()
@@ -1236,15 +1238,8 @@ internal static class PluginIconResolver
 
     private static void TryDeleteFile(string path)
     {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            DLog.Debug($"Failed to delete plugin icon cache: {path}", ex);
-        }
+        if (!AtomicFile.TryDelete(path))
+            DLog.Debug($"Failed to delete plugin icon cache: {path}");
     }
 
     private static string GetPrefix(string internalName)

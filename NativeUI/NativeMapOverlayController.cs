@@ -18,6 +18,7 @@ public sealed unsafe class NativeMapOverlayController : IDisposable
     private readonly IKeyState            keyState;
     private bool                          disposed;
     private bool                          requestedVisible = true;
+    private bool?                         lastAppliedVisible;
 
     public NativeMapOverlayController(IKeyState keyState)
     {
@@ -34,14 +35,26 @@ public sealed unsafe class NativeMapOverlayController : IDisposable
         get => requestedVisible;
         set
         {
-            requestedVisible     = value;
-            controller.IsVisible = value && !IsHideKeyPressed();
+            requestedVisible = value;
+            var effectiveVisible = value && !IsHideKeyPressed();
+            if (lastAppliedVisible == effectiveVisible)
+                return;
+            lastAppliedVisible   = effectiveVisible;
+            controller.IsVisible = effectiveVisible;
         }
     }
 
-    public void Enable() => controller.Enable();
+    public void Enable()
+    {
+        lastAppliedVisible = null;
+        controller.Enable();
+    }
 
-    public void Disable() => controller.Disable();
+    public void Disable()
+    {
+        lastAppliedVisible = null;
+        controller.Disable();
+    }
 
     public void AddMarker(MapMarkerInfo markerInfo) => controller.AddMarker(markerInfo);
 
@@ -56,7 +69,12 @@ public sealed unsafe class NativeMapOverlayController : IDisposable
         var agent = AgentMap.Instance();
         if (agent is not null && HideKey != VirtualKey.CONTROL && agent->IsControlKeyPressed)
             agent->IsControlKeyPressed = false;
-        controller.IsVisible = requestedVisible && !hidden;
+        var effectiveVisible = requestedVisible && !hidden;
+        if (lastAppliedVisible == effectiveVisible)
+            return;
+
+        lastAppliedVisible   = effectiveVisible;
+        controller.IsVisible = effectiveVisible;
         if (!hidden)
             return;
 

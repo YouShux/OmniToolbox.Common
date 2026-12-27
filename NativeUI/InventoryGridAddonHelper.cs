@@ -8,14 +8,6 @@ namespace OmniToolbox.NativeUI;
 
 public static unsafe class InventoryGridAddonHelper
 {
-    public delegate bool InventorySlotItemResolver
-    (
-        ulong         holderID,
-        InventoryType containerType,
-        ushort        slotIndex,
-        out uint      itemID
-    );
-
     public delegate void InventoryGridVisitor
     (
         AtkUnitBase*           addon,
@@ -264,7 +256,7 @@ public static unsafe class InventoryGridAddonHelper
     {
         containerType = default;
         slotIndex     = 0;
-        if (sorter == null)
+        if (sorter == null || sorter->Items.First == null)
             return false;
 
         var sortedIndex = GetSortedIndex(addonName, parentTab, visibleSlot);
@@ -275,28 +267,60 @@ public static unsafe class InventoryGridAddonHelper
         if (entry == null)
             return false;
 
-        containerType = (InventoryType)((uint)sorter->InventoryType + entry->Page);
+        var resolvedContainer = (InventoryType)((uint)sorter->InventoryType + entry->Page);
+        var manager = InventoryManager.Instance();
+        var container = manager == null ? null : manager->GetInventoryContainer(resolvedContainer);
+        if (container == null || !container->IsLoaded || entry->Slot >= container->Size)
+            return false;
+
+        containerType = resolvedContainer;
         slotIndex     = entry->Slot;
         return true;
     }
 
-    public static bool TryGetInventoryItemID
+    public static bool TryGetLiveInventoryItem
     (
-        string                    addonName,
-        ItemOrderModuleSorter*    sorter,
-        int                       visibleSlot,
-        int                       parentTab,
-        ulong                     holderID,
-        InventorySlotItemResolver resolveItemID,
-        out uint                  itemID
+        string                 addonName,
+        ItemOrderModuleSorter* sorter,
+        int                    visibleSlot,
+        int                    parentTab,
+        out InventoryItem*     inventoryItem
     )
     {
-        itemID = 0;
-        if (holderID == 0 || resolveItemID is null ||
-            !TryResolveSortedSlot(addonName, sorter, visibleSlot, parentTab, out var containerType, out var slotIndex))
+        inventoryItem = null;
+        if (!TryResolveSortedSlot(addonName, sorter, visibleSlot, parentTab, out var containerType, out var slotIndex))
             return false;
 
-        return resolveItemID(holderID, containerType, slotIndex, out itemID);
+        var manager = InventoryManager.Instance();
+        var container = manager == null ? null : manager->GetInventoryContainer(containerType);
+        if (container == null || !container->IsLoaded || slotIndex >= container->Size)
+            return false;
+
+        var item = container->GetInventorySlot(slotIndex);
+        if (item == null || item->ItemId == 0)
+            return false;
+
+        inventoryItem = item;
+        return true;
+    }
+
+    public static bool TryGetLiveInventoryItemID
+    (
+        string                 addonName,
+        ItemOrderModuleSorter* sorter,
+        int                    visibleSlot,
+        int                    parentTab,
+        out uint               itemID
+    )
+    {
+        if (TryGetLiveInventoryItem(addonName, sorter, visibleSlot, parentTab, out var inventoryItem))
+        {
+            itemID = inventoryItem->ItemId;
+            return true;
+        }
+
+        itemID = 0;
+        return false;
     }
 
     public static AtkResNode* GetIconOverlayTarget(AtkComponentIcon* icon)
