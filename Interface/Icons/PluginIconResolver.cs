@@ -21,23 +21,18 @@ namespace OmniToolbox.Interface.Icons;
 
 internal static class PluginIconResolver
 {
-    private static readonly object?                                      ImageCache               =
-        DalamudPluginInternals.GetInternalService("Dalamud.Interface.Internal.Windows.PluginImageCache");
-    private static readonly object?                                      PluginManager            =
-        DalamudPluginInternals.GetInternalService("Dalamud.Plugin.Internal.PluginManager");
-    private static readonly PropertyInfo?                                AvailablePluginsProperty = PluginManager?.GetType()
-        .GetProperty("AvailablePlugins", INSTANCE_MEMBER_FLAGS);
-    private static readonly PropertyInfo?                                PluginsReadyProperty     = PluginManager?.GetType()
-        .GetProperty("PluginsReady", INSTANCE_MEMBER_FLAGS);
-    private static readonly FieldInfo?                                   LocalPluginField         = typeof(IExposedPlugin).Assembly
-        .GetType("Dalamud.Plugin.ExposedPlugin")?
-        .GetField("<plugin>P", INSTANCE_MEMBER_FLAGS);
-    private static readonly PropertyInfo?                                PluginFileProperty       = LocalPluginField?.FieldType
-        .GetProperty("DllFile", INSTANCE_MEMBER_FLAGS);
-    private static readonly MethodInfo?                                  TryGetIconMethod         = ImageCache?.GetType()
-        .GetMethod("TryGetIcon", INSTANCE_MEMBER_FLAGS);
-    private static readonly MethodInfo?                                  GetPluginIconURLMethod   = ImageCache?.GetType()
-        .GetMethod("GetPluginIconUrl", INSTANCE_MEMBER_FLAGS | BindingFlags.Static);
+    private static readonly object?        ImageCache               = TryGetInternalService("Dalamud.Interface.Internal.Windows.PluginImageCache");
+    private static readonly object?        PluginManager            = TryGetInternalService("Dalamud.Plugin.Internal.PluginManager");
+    private static readonly PropertyInfo?  AvailablePluginsProperty = TryGetProperty(PluginManager?.GetType(), "AvailablePlugins");
+    private static readonly PropertyInfo?  PluginsReadyProperty     = TryGetProperty(PluginManager?.GetType(), "PluginsReady");
+    private static readonly FieldInfo?     LocalPluginField         = TryGetField(
+        typeof(IExposedPlugin).Assembly.GetType("Dalamud.Plugin.ExposedPlugin"), "<plugin>P");
+    private static readonly PropertyInfo?  PluginFileProperty       = TryGetProperty(LocalPluginField?.FieldType, "DllFile");
+    private static readonly MethodInfo?    TryGetIconMethod         = ResolveTryGetIconMethod(ImageCache?.GetType(), LocalPluginField?.FieldType);
+    private static readonly (MethodInfo? Method, ConstructorInfo? SourceCtor) HostIconURLResolver =
+        ResolveGetPluginIconURLMethod(ImageCache?.GetType());
+    private static readonly MethodInfo?    GetPluginIconURLMethod   = HostIconURLResolver.Method;
+    private static readonly ConstructorInfo? PluginImageSourceCtor  = HostIconURLResolver.SourceCtor;
     private static readonly byte[]                                                     PNGSignature           = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly string[]                                                   LocalIconNames         = ["icon.png", "icon.jpg", "icon.jpeg", "icon.webp", "icon.bmp"];
     private static readonly Dictionary<LocalPluginKey, ISharedImmediateTexture?>       LocalTextures          = [];
@@ -105,28 +100,179 @@ internal static class PluginIconResolver
         });
 
         if (AvailablePluginsProperty is not null &&
-            PluginManager?.GetType().GetEvent("OnAvailablePluginsChanged", INSTANCE_MEMBER_FLAGS) is { } availableChanged)
+            TryGetEvent(PluginManager?.GetType(), "OnAvailablePluginsChanged") is { } availableChanged)
         {
             Action handler = () =>
             {
                 Interlocked.Exchange(ref RemoteIconsDirty, 1);
                 Interlocked.Exchange(ref InstalledPluginsDirty, 1);
             };
-            availableChanged.AddEventHandler(PluginManager, handler);
-            CacheLifetime.OnStopping(() => availableChanged.RemoveEventHandler(PluginManager, handler));
+            TrySubscribeEvent(PluginManager!, availableChanged, handler);
         }
 
-        if (PluginManager?.GetType().GetEvent("OnInstalledPluginsChanged", INSTANCE_MEMBER_FLAGS) is { } installedChanged)
-        {
-            Action handler = OnInstalledPluginsChanged;
-            installedChanged.AddEventHandler(PluginManager, handler);
-            CacheLifetime.OnStopping(() => installedChanged.RemoveEventHandler(PluginManager, handler));
-        }
-        else
+        if (TryGetEvent(PluginManager?.GetType(), "OnInstalledPluginsChanged") is not { } installedChanged ||
+            !TrySubscribeEvent(PluginManager!, installedChanged, OnInstalledPluginsChanged))
         {
             IDalamudPluginInterface.ActivePluginsChangedDelegate handler = _ => OnInstalledPluginsChanged();
             DalamudServices.PluginInterface.ActivePluginsChanged += handler;
             CacheLifetime.OnStopping(() => DalamudServices.PluginInterface.ActivePluginsChanged -= handler);
+        }
+    }
+
+    private static object? TryGetInternalService(string fullTypeName)
+    {
+        try
+        {
+            return DalamudPluginInternals.GetInternalService(fullTypeName);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static PropertyInfo? TryGetProperty(Type? type, string name)
+    {
+        try
+        {
+            return type?.GetProperty(name, INSTANCE_MEMBER_FLAGS);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static FieldInfo? TryGetField(Type? type, string name)
+    {
+        try
+        {
+            return type?.GetField(name, INSTANCE_MEMBER_FLAGS);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static EventInfo? TryGetEvent(Type? type, string name)
+    {
+        try
+        {
+            return type?.GetEvent(name, INSTANCE_MEMBER_FLAGS);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static bool TrySubscribeEvent(object target, EventInfo eventInfo, Action handler)
+    {
+        try
+        {
+            if (eventInfo.EventHandlerType != typeof(Action))
+                return false;
+            eventInfo.AddEventHandler(target, handler);
+            CacheLifetime.OnStopping(() => eventInfo.RemoveEventHandler(target, handler));
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static MethodInfo? ResolveTryGetIconMethod(Type? cacheType, Type? localPluginType)
+    {
+        if (cacheType is null || localPluginType is null)
+            return null;
+
+        try
+        {
+            MethodInfo? legacyFiveArg = null;
+            foreach (var method in cacheType.GetMethods(INSTANCE_MEMBER_FLAGS))
+            {
+                if (!string.Equals(method.Name, "TryGetIcon", StringComparison.Ordinal) ||
+                    method.IsGenericMethod ||
+                    method.ReturnType != typeof(bool))
+                    continue;
+
+                var parameters = method.GetParameters();
+                if (parameters.Length == 4 &&
+                    parameters[0].ParameterType == localPluginType &&
+                    parameters[1].ParameterType == typeof(IPluginManifest) &&
+                    parameters[2].IsOut &&
+                    parameters[3].IsOut)
+                    return method;
+
+                if (parameters.Length == 5 &&
+                    parameters[0].ParameterType == localPluginType &&
+                    parameters[1].ParameterType == typeof(IPluginManifest) &&
+                    parameters[2].ParameterType == typeof(bool) &&
+                    parameters[3].IsOut &&
+                    parameters[4].IsOut)
+                    legacyFiveArg = method;
+            }
+
+            return legacyFiveArg;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static (MethodInfo? Method, ConstructorInfo? SourceCtor) ResolveGetPluginIconURLMethod(Type? cacheType)
+    {
+        if (cacheType is null)
+            return default;
+
+        try
+        {
+            MethodInfo? legacyOneArg = null;
+            MethodInfo? legacyTwoArg = null;
+            foreach (var method in cacheType.GetMethods(INSTANCE_MEMBER_FLAGS | BindingFlags.Static))
+            {
+                if (!string.Equals(method.Name, "GetPluginIconUrl", StringComparison.Ordinal) ||
+                    method.IsGenericMethod ||
+                    method.ReturnType != typeof(string))
+                    continue;
+
+                var parameters = method.GetParameters();
+                if (parameters.Length == 1 &&
+                    parameters[0].ParameterType.IsByRef &&
+                    parameters[0].ParameterType.GetElementType() is { IsValueType: true } sourceType)
+                {
+                    var ctor = sourceType.GetConstructor(
+                        INSTANCE_MEMBER_FLAGS,
+                        null,
+                        [
+                            typeof(string),
+                            typeof(string),
+                            typeof(string),
+                            typeof(IReadOnlyList<string>),
+                            typeof(string),
+                            typeof(string)
+                        ],
+                        null);
+                    if (ctor is not null)
+                        return (method, ctor);
+                }
+
+                if (parameters.Length == 1 && parameters[0].ParameterType.IsAssignableFrom(typeof(IPluginManifest)))
+                    legacyOneArg = method;
+                else if (parameters.Length == 2 &&
+                         parameters[0].ParameterType.IsAssignableFrom(typeof(IPluginManifest)) &&
+                         parameters[1].ParameterType == typeof(bool))
+                    legacyTwoArg = method;
+            }
+
+            return (legacyTwoArg ?? legacyOneArg, null);
+        }
+        catch (Exception)
+        {
+            return default;
         }
     }
 
@@ -404,7 +550,7 @@ internal static class PluginIconResolver
                 if (arguments.Length > 0 && TryGetIconMethod.Invoke(ImageCache, arguments) is true)
                     resolved = arguments[^2] as IDalamudTextureWrap;
             }
-            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException)
+            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException or ArgumentException)
             {
                 cached.HostLookupBackoffMilliseconds = 60_000;
                 cached.NextHostLookup                = Environment.TickCount64 + 60_000;
@@ -952,18 +1098,35 @@ internal static class PluginIconResolver
         {
             try
             {
-                object?[] arguments = GetPluginIconURLMethod.GetParameters().Length switch
+                object?[] arguments;
+                if (PluginImageSourceCtor is not null)
                 {
-                    1 => [plugin.Manifest],
-                    2 => [plugin.Manifest, !string.IsNullOrEmpty(installedSource)],
-                    _ => []
-                };
+                    var source = PluginImageSourceCtor.Invoke([
+                        plugin.Manifest.WorkingPluginId.ToString(),
+                        plugin.InternalName,
+                        plugin.Manifest.IconUrl,
+                        plugin.Manifest.ImageUrls,
+                        plugin.Manifest.Dip17Channel,
+                        null
+                    ]);
+                    arguments = [source];
+                }
+                else
+                {
+                    arguments = GetPluginIconURLMethod.GetParameters().Length switch
+                    {
+                        1 => [plugin.Manifest],
+                        2 => [plugin.Manifest, !string.IsNullOrEmpty(installedSource)],
+                        _ => []
+                    };
+                }
+
                 var target = GetPluginIconURLMethod.IsStatic ? null : ImageCache;
                 if (arguments.Length > 0 && GetPluginIconURLMethod.Invoke(target, arguments) is string hostURL &&
                     TryNormalizeHTTPURL(hostURL, out var normalizedHostURL))
                     return normalizedHostURL;
             }
-            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException)
+            catch (Exception ex) when (ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException or ArgumentException)
             {
                 DLog.Debug($"Failed to resolve host icon URL for {plugin.InternalName}", ex);
             }
