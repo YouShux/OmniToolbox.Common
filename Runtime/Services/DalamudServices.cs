@@ -105,7 +105,7 @@ public sealed class DalamudServices
     public static IGamepadState Gamepad { get; private set; } = null!;
 
     /// <summary>
-    /// 通过 PluginInterfaceAdapter.GetService 解析，保留 SafetyHook 兜底与 ALC 钩子追踪。
+    /// 通过 PluginInterfaceAdapter.GetService 解析，保留低 2GB 耗尽时的近址回退与 ALC 钩子追踪。
     /// </summary>
     public static IGameInteropProvider Hook { get; private set; } = null!;
 

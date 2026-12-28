@@ -113,7 +113,8 @@ public static class PluginRequirementsTable
         bool conflict = false,
         float minimumPluginWidth = 0f,
         bool limitVisibleRows = false,
-        int maximumVisibleRows = MAX_VISIBLE_ROWS)
+        int maximumVisibleRows = MAX_VISIBLE_ROWS,
+        float minimumStatusWidth = 0f)
     {
         if (titleKey is not null)
         {
@@ -122,11 +123,14 @@ public static class PluginRequirementsTable
         }
         PluginRequirementsView.Draw(tableID, GetRows(entries, conflict),
             limitVisibleRows: limitVisibleRows, maximumVisibleRows: maximumVisibleRows,
-            minimumPluginWidth: minimumPluginWidth);
+            minimumPluginWidth: minimumPluginWidth, minimumStatusWidth: minimumStatusWidth);
     }
 
     internal static float MeasurePluginInfoWidth(Entry[] entries) =>
         PluginRequirementsView.MeasurePluginInfoWidth(GetRows(entries));
+
+    internal static float MeasureStatusWidth(Entry[] entries) =>
+        PluginRequirementsView.MeasureStatusWidth(GetRows(entries));
 
     private static void DrawPluginIcon(IExposedPlugin? plugin, string internalName, string? iconURL, Vector2 size)
     {

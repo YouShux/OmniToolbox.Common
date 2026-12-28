@@ -304,7 +304,7 @@ public static class OmniCommandCatalog
         new("off", "关闭", "<模块名称>", "关闭指定模块并保存配置", null, OmniCommandArguments.Required),
         new("toggle", "切换", "<模块名称>", "切换指定模块的启用状态", null, OmniCommandArguments.Required),
         new("iconbrowser", "图标浏览器", "", "打开图标浏览器", null, OmniCommandArguments.None),
-        new("screenshot", "截图", "[a|b]", "打开截图与对比图窗口，或直接截取图 A / 图 B", null, OmniCommandArguments.Optional),
+        new("screenshot", "截图", "[a|b|card <模块名称> [expand|collapse] [silent]]", "打开截图与对比图窗口，截取图 A / 图 B，或截取指定模块卡片", null, OmniCommandArguments.Optional),
         new("marketboard", "虚空市场板", "", "打开市场板购买界面", "VoidMarketBoard", OmniCommandArguments.None),
         new("npcshop", "虚空商店", "", "打开 NPC 商店浏览器", "VoidNPCShop", OmniCommandArguments.None),
         new("gemshop", "虚空双色商店", "", "打开当前地图的双色商店", "VoidBicolorShop", OmniCommandArguments.None),
