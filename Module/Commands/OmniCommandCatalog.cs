@@ -224,15 +224,6 @@ public static class OmniCommandCatalog
             "[navex|original]" => "[navex|原版]",
             _ => argument
         },
-        "waymark" => argument.ToLowerInvariant() switch
-        {
-            "place" => isTraditional ? "應用" : "应用",
-            "collect" => "收集",
-            "clear" => "清空",
-            "auto" => isTraditional ? "自動" : "自动",
-            "[place|collect|clear|auto]" => isTraditional ? "[應用|收集|清空|自動]" : "[应用|收集|清空|自动]",
-            _ => argument
-        },
         _ => argument
     };
 
@@ -336,7 +327,7 @@ public static class OmniCommandCatalog
         new("lootrollhistory", "战利品记录", "", "切换显示战利品记录窗口", "LootRollHistory", OmniCommandArguments.None),
         new("mitigationmonitor", "减伤监控", "", "切换显示减伤监控窗口", "MitigationMonitor", OmniCommandArguments.None),
         new("macroredirection", "宏重定向", "", "打开宏重定向配置窗口", "MacroRedirection", OmniCommandArguments.None),
-        new("waymark", "标点", "[place|collect|clear|auto]", "打开场景标记管理窗口，或执行应用、收集、清空与自动标点开关", "WaymarkManager", OmniCommandArguments.Optional),
+        new("waymark", "标点", "", "打开场景标记管理窗口", "WaymarkManager", OmniCommandArguments.None),
         new("glamourmanager", "幻化管理", "", "打开幻化管理", "BetterGlamourManagement", OmniCommandArguments.None),
         new("cleartryon", "清理试穿", "", "清理试穿残留", "BetterGlamourManagement", OmniCommandArguments.None),
         new("armoirecheck", "收藏柜记录", "", "检查收藏柜收录记录", "ArmoireRecord", OmniCommandArguments.None),
