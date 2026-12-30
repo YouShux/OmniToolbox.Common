@@ -86,6 +86,7 @@ public sealed unsafe class OmniCraftRunner : IDisposable
     private CraftHQMaterialPolicy resolvedHQPolicy   = CraftHQMaterialPolicy.AutoMinimal;
     private CraftSpecialistPolicy resolvedSpecialist = CraftSpecialistPolicy.ExpertOnly;
     private bool                  isManualTakeoverSession;
+    private bool                  solverValidated;
 
     // 当前会话遥测与结果统计
     private string         sessionID          = string.Empty;
@@ -279,19 +280,47 @@ public sealed unsafe class OmniCraftRunner : IDisposable
             return false;
         }
 
+        if (CalculateMaxCraftable(metadata, out _) < request.Count)
+        {
+            error = "materials_insufficient";
+            return false;
+        }
+
+        var goal = request.Goal ?? defaults.DefaultGoal;
+        if (request.RequireHQ && goal == CraftGoal.Finish)
+            goal = CraftGoal.Top;
+        var hqPolicy = request.HQMaterialPolicy ?? defaults.HQMaterialPolicy;
+        var specialistPolicy = request.SpecialistPolicy ?? defaults.SpecialistPolicy;
+
+        ResolveSessionConsumables(request);
+        var preValidated = false;
+        var targetJobID = (uint)(metadata.Job + 8);
+        var onTargetJob = DalamudServices.PlayerState.ClassJob.RowId == targetJobID;
+        var requiredItemReady = metadata.RequiredItem == 0 || OmniCraftGameReader.IsItemEquipped(metadata.RequiredItem);
+        if (onTargetJob && requiredItemReady && !TryDetectConsumableMaintenance(out _))
+        {
+            if (!TryValidateSolverPreconditions(request, metadata, goal, hqPolicy, specialistPolicy, out error))
+            {
+                trackedFood             = null;
+                trackedPotion           = null;
+                requireConfiguredFood   = false;
+                requireConfiguredPotion = false;
+                return false;
+            }
+
+            preValidated = true;
+        }
+
         activeRequest           = request;
         activeRecipe            = metadata;
         isManualTakeoverSession = false;
+        resolvedGoal            = goal;
+        resolvedHQPolicy        = hqPolicy;
+        resolvedSpecialist      = specialistPolicy;
 
-        resolvedGoal = request.Goal ?? defaults.DefaultGoal;
-        if (request.RequireHQ && resolvedGoal == CraftGoal.Finish)
-            resolvedGoal = CraftGoal.Top;
-        resolvedHQPolicy   = request.HQMaterialPolicy ?? defaults.HQMaterialPolicy;
-        resolvedSpecialist = request.SpecialistPolicy ?? defaults.SpecialistPolicy;
-
-        ResolveSessionConsumables(request);
         BeginSessionTelemetry(metadata, "craft");
-        operationID = activeOperationID;
+        solverValidated = preValidated;
+        operationID     = activeOperationID;
 
         liveTracker.Reset();
         autoPilot.Reset();
@@ -475,6 +504,7 @@ public sealed unsafe class OmniCraftRunner : IDisposable
         consumableSentAt     = 0;
         selfRepairSent       = false;
         quickSynthQuitSent   = false;
+        solverValidated      = false;
 
         var op = operationTracker.Begin(operationKind, sessionContentID);
         activeOperationID = op.OperationID;
@@ -573,6 +603,7 @@ public sealed unsafe class OmniCraftRunner : IDisposable
         activeRequest           = null;
         activeRecipe            = null;
         isManualTakeoverSession = false;
+        solverValidated         = false;
         stopRequested           = false;
         maintenanceOpID         = string.Empty;
         maintenanceKind         = MaintenanceKind.None;
@@ -921,17 +952,15 @@ public sealed unsafe class OmniCraftRunner : IDisposable
             return;
         }
 
-        var who = OmniCraftGameReader.ReadCrafterRequest(SirenCraftEngine.Instance.Data, recipe.ID, resolvedGoal);
-        if (who.Craftsmanship < recipe.RequiredCraftsmanship || who.Control < recipe.RequiredControl)
+        if (!solverValidated)
         {
-            FailAndExit("craft_stats_insufficient");
-            return;
-        }
+            if (!TryValidateSolverPreconditions(activeRequest!, recipe, resolvedGoal, resolvedHQPolicy, resolvedSpecialist, out var solverError))
+            {
+                FailAndExit(solverError);
+                return;
+            }
 
-        if (recipe.SpecialistOnly && !who.Specialist)
-        {
-            FailAndExit("craft_specialist_required");
-            return;
+            solverValidated = true;
         }
 
         BeginCycleCheck();
@@ -946,7 +975,8 @@ public sealed unsafe class OmniCraftRunner : IDisposable
             return;
         }
 
-        if (!HasIngredientsForOneCraft(activeRecipe!))
+        var requiredForCycle = completedCount == 0 ? request.Count : 1;
+        if (CalculateMaxCraftable(activeRecipe!, out _) < requiredForCycle)
         {
             lastError = "materials_insufficient";
             EnterPhase(RunnerPhase.ExitCrafting);
@@ -1764,6 +1794,70 @@ public sealed unsafe class OmniCraftRunner : IDisposable
                     return;
             }
         }
+    }
+
+    private static bool TryValidateSolverPreconditions
+    (
+        OmniCraftRequest      request,
+        RecipeMetadata        recipe,
+        CraftGoal             goal,
+        CraftHQMaterialPolicy hqPolicy,
+        CraftSpecialistPolicy specialistPolicy,
+        out string            error
+    )
+    {
+        error = string.Empty;
+        var engine = SirenCraftEngine.Instance;
+        var who = OmniCraftGameReader.ReadCrafterRequest(engine.Data, recipe.ID, goal);
+        if (who.Craftsmanship < recipe.RequiredCraftsmanship || who.Control < recipe.RequiredControl)
+        {
+            error = "craft_stats_insufficient";
+            return false;
+        }
+
+        if (recipe.SpecialistOnly && !who.Specialist)
+        {
+            error = "craft_specialist_required";
+            return false;
+        }
+
+        if (!engine.TryPrepare(who, out var prepared, out error))
+            return false;
+
+        var initQuality = ComputeBatchGuaranteedInitialQuality(recipe, prepared.Spec.MaxQuality, hqPolicy, request.Count);
+        var delineations = OmniCraftGameReader.MayUseDelineations(engine.Data, recipe.ID, specialistPolicy)
+            ? OmniCraftGameReader.GetDelineationCount()
+            : 0;
+        return engine.CanCompleteCraft(who, initQuality, delineations, request.RequireHQ, out error);
+    }
+
+    private static int ComputeBatchGuaranteedInitialQuality
+    (
+        RecipeMetadata        recipe,
+        int                   maxQuality,
+        CraftHQMaterialPolicy policy,
+        int                   batchCount
+    )
+    {
+        if (policy == CraftHQMaterialPolicy.PreferNQ || recipe.MaterialFactor <= 0 || maxQuality <= 0)
+            return 0;
+
+        var runs = Math.Max(1, batchCount);
+        var hqCounts = new int[recipe.Ingredients.Length];
+        for (var i = 0; i < recipe.Ingredients.Length; i++)
+        {
+            var ing = recipe.Ingredients[i];
+            if (ing.ItemID == 0 || ing.Amount <= 0 || !ing.CanBeHQ)
+                continue;
+
+            var nq = OmniCraftGameReader.CountInventoryItem(ing.ItemID, hqOnly: false);
+            var hq = OmniCraftGameReader.CountInventoryItem(ing.ItemID, hqOnly: true);
+            var forcedHQPerCraft = Math.Max(0, ing.Amount - (nq / runs));
+            var availableHQPerCraft = Math.Min(ing.Amount, hq / runs);
+            hqCounts[i] = Math.Min(Math.Max(forcedHQPerCraft, availableHQPerCraft), Math.Min(ing.Amount, hq));
+        }
+
+        return CraftSimulator.InitialQuality(recipe, maxQuality, hqCounts);
     }
 
     private static bool HasIngredientsForOneCraft(RecipeMetadata recipe) =>

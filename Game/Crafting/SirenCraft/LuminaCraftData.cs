@@ -682,4 +682,127 @@ public sealed class SirenCraftEngine
         var advice = prepared.Advisor.Advise(initial, skill => Data.GetActionID(skill, prepared.Recipe.Job), options: 1, delineations: delineations);
         return advice.IsValid ? advice.Chance : 0f;
     }
+
+    public bool CanCompleteCraft
+    (
+        CraftSolveRequest request,
+        int               initialQuality,
+        int               delineations,
+        bool              requireHQ,
+        out string        error
+    )
+    {
+        error = string.Empty;
+        if (!TryPrepare(request, out var prepared, out error))
+            return false;
+
+        var recipe = prepared.Recipe;
+        var spec = prepared.Spec;
+        var clampedSheets = Math.Max(0, delineations);
+        var initial = CraftSimulator.Initial(spec) with
+        {
+            Quality = Math.Clamp(initialQuality, 0, spec.MaxQuality)
+        };
+        var opening = prepared.Advisor.Advise(
+            initial,
+            skill => Data.GetActionID(skill, recipe.Job),
+            options: 1,
+            delineations: clampedSheets);
+        if (!opening.IsValid)
+        {
+            error = "craft_solver_uncompletable";
+            return false;
+        }
+
+        // 高难配方依赖特殊状态推进，不以全白球路径硬拒，仅校验开局存在有效完成概率。
+        if (recipe.ExpertFlag)
+        {
+            var minChance = requireHQ ? 0.05f : 0.01f;
+            if (opening.Chance >= minChance)
+                return true;
+
+            if (!requireHQ && request.Goal != CraftGoal.Finish &&
+                TryPrepare(request with { Goal = CraftGoal.Finish }, out var finishPrep))
+            {
+                var finishInitial = CraftSimulator.Initial(finishPrep.Spec) with
+                {
+                    Quality = Math.Clamp(initialQuality, 0, finishPrep.Spec.MaxQuality)
+                };
+                var finishOpening = finishPrep.Advisor.Advise(
+                    finishInitial,
+                    skill => Data.GetActionID(skill, recipe.Job),
+                    options: 1,
+                    delineations: clampedSheets);
+                if (finishOpening.IsValid && finishOpening.Chance >= 0.05f)
+                    return true;
+            }
+
+            error = "craft_solver_uncompletable";
+            return false;
+        }
+
+        // 常规配方先做 1-ply 全白球快验，未过时以执行同款 2-ply 复核，兼顾速度与准确度。
+        if (SimulateNormalRollout(request with { Depth = 1 }, initialQuality, clampedSheets, requireHQ, opening.Chance) ||
+            SimulateNormalRollout(request with { Depth = 2 }, initialQuality, clampedSheets, requireHQ, opening.Chance))
+        {
+            return true;
+        }
+
+        error = "craft_solver_uncompletable";
+        return false;
+    }
+
+    private bool SimulateNormalRollout
+    (
+        CraftSolveRequest request,
+        int               initialQuality,
+        int               delineations,
+        bool              requireHQ,
+        float             openingChance
+    )
+    {
+        if (!TryPrepare(request, out var prepared))
+            return false;
+
+        var recipe = prepared.Recipe;
+        var spec = prepared.Spec;
+        var advisor = prepared.Advisor;
+        var state = CraftSimulator.Initial(spec) with
+        {
+            Quality = Math.Clamp(initialQuality, 0, spec.MaxQuality)
+        };
+        var sheets = delineations;
+        var minQuality = recipe.RequiredQuality > 0
+            ? recipe.RequiredQuality
+            : recipe.Collectable
+                ? spec.Tiers.Low
+                : 0;
+
+        for (var step = 0; step < 80 && !CraftSimulator.IsFinished(spec, state); step++)
+        {
+            var advice = advisor.Advise(
+                state,
+                skill => Data.GetActionID(skill, recipe.Job),
+                options: 1,
+                delineations: sheets);
+            if (!advice.IsValid || CraftSimulator.Check(spec, state, advice.Skill) != CraftActionError.None)
+                return false;
+
+            if (advice.Skill is CraftSkill.CarefulObservation or CraftSkill.HeartAndSoul or CraftSkill.QuickInnovation && sheets > 0)
+                sheets--;
+
+            state = CraftSimulator.Apply(spec, state, advice.Skill, success: true, CraftCondition.Normal);
+        }
+
+        if (state.Progress < spec.MaxProgress)
+            return false;
+        if (minQuality > 0 && state.Quality < minQuality)
+            return false;
+        if (requireHQ && recipe.CanHQ &&
+            CraftSimulator.HQPercent(state.Quality, spec.MaxQuality) < 100 &&
+            (openingChance < 0.50f || state.Quality <= 0))
+            return false;
+
+        return true;
+    }
 }
