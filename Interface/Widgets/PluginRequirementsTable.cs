@@ -106,6 +106,11 @@ public static class PluginRequirementsTable
         PluginRequirementsView.DrawCollapsible(tableID, GetRows(entries),
             maximumVisibleRows: maximumVisibleRows, drawStatus: drawStatus);
 
+    internal static float MeasureCollapsibleHeight(string tableID, Entry[] entries,
+        int maximumVisibleRows = MAX_VISIBLE_ROWS, float extraStatusHeight = 0f) =>
+        PluginRequirementsView.MeasureCollapsibleHeight(tableID, GetRows(entries),
+            maximumVisibleRows: maximumVisibleRows, extraStatusHeight: extraStatusHeight);
+
     internal static void Draw(
         string? titleKey,
         string tableID,

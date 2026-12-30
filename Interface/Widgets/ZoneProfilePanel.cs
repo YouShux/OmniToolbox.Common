@@ -330,9 +330,11 @@ public sealed class ZoneProfilePanel<TProfile>
         var profileWidth = OmniTheme.Scale(180f);
         var rowHeight = MathF.Max(ImGui.GetFrameHeight(), checkWidth);
         var headerHeight = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
-        var tableHeight = MathF.Ceiling(headerHeight + ImGui.GetStyle().CellPadding.Y * 2f +
-            (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * Math.Min(options.Count, 6) +
-            OmniTheme.BorderThickness() * 2f);
+        var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var headerBlock = headerHeight + ImGui.GetStyle().CellPadding.Y * 2f + OmniTheme.BorderThickness() * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            headerBlock + rowStride * Math.Max(options.Count, 1),
+            headerBlock + rowStride * 4f);
         using var table = ImRaii.Table(
             territoryTableID,
             5,

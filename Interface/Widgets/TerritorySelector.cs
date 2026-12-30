@@ -128,9 +128,11 @@ public sealed class TerritorySelector
             rowHeight = MeasureRowHeight(MathF.Max(1f, nameWidth * 1.35f), MathF.Max(1f, nameWidth), rowHeight, false);
         }
         var headerHeight = MathF.Max(OmniTheme.SmallButtonSize().Y, ImGui.GetFrameHeight());
-        var tableHeight = MathF.Ceiling(headerHeight + ImGui.GetStyle().CellPadding.Y * 2f +
-            (rowHeight + ImGui.GetStyle().CellPadding.Y * 2f) * Math.Min(rows.Count, 6) +
-            OmniTheme.BorderThickness() * 2f);
+        var rowStride = rowHeight + ImGui.GetStyle().CellPadding.Y * 2f;
+        var headerBlock = headerHeight + ImGui.GetStyle().CellPadding.Y * 2f + OmniTheme.BorderThickness() * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            headerBlock + rowStride * Math.Max(rows.Count, 1),
+            headerBlock + rowStride * 4f);
         using var table = ImRaii.Table(
             tableID,
             detailLayout ? 1 : 4,

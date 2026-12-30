@@ -872,10 +872,17 @@ public sealed class IconBrowser : IEscapeClosableWindow
         ReadOnlySpan<float> minimum = [iconSize, ImGui.GetFontSize() * 4f, numberWidth, hexWidth];
         ReadOnlySpan<float> desired = [iconSize + OmniTheme.Scale(12f), OmniTheme.Scale(200f),
             MathF.Max(numberWidth, OmniTheme.Scale(72f)), MathF.Max(hexWidth, OmniTheme.Scale(72f))];
+        using var cellPadding = ImRaii.PushStyle(
+            ImGuiStyleVar.CellPadding,
+            OmniControls.SelectableTableCellPadding());
+        using var rowDividerColor = ImRaii.PushColor(
+            ImGuiCol.TableBorderLight,
+            OmniTheme.Tokens.Border with { W = 0.24f });
         using var table = OmniControls.DataTable(
             "##iconBrowserSeIconTable",
             labels, minimum, desired, out var detailLayout,
-            ImGuiTableFlags.RowBg | ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchProp, stretchColumn: 1);
+            ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX |
+            ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.SizingStretchProp, stretchColumn: 1);
         if (table)
         {
             OmniControls.BeginTableHeaderRow();
@@ -918,6 +925,9 @@ public sealed class IconBrowser : IEscapeClosableWindow
                 if (detailLayout)
                     ImGui.TextDisabled(labels[0]);
                 var previewSize = MathF.Min(iconSize, MathF.Max(1f, ImGui.GetContentRegionAvail().X));
+                var rowContentHeight = detailLayout ? 0f : previewSize;
+                if (!detailLayout)
+                    OmniControls.CenterTableItem(new Vector2(previewSize), rowContentHeight);
                 if (OmniControls.SmallButton(entry.ButtonID, false, new Vector2(previewSize)))
                 {
                     ApplySeIcon(entry);
@@ -925,17 +935,18 @@ public sealed class IconBrowser : IEscapeClosableWindow
 
 
                 rowLayout.NextField(labels[1], detailLayout);
-                if (OmniControls.WrappedSelectable(entry.Name, false, ImGuiSelectableFlags.SpanAllColumns))
+                if (OmniControls.WrappedSelectable(entry.Name, false, ImGuiSelectableFlags.SpanAllColumns,
+                        detailLayout ? default : new Vector2(0f, rowContentHeight)))
                 {
                     ApplySeIcon(entry);
                 }
 
 
                 rowLayout.NextField(labels[2], detailLayout);
-                ImGui.TextUnformatted(entry.DecimalValue);
+                OmniControls.TableTextCentered(entry.DecimalValue, rowContentHeight);
 
                 rowLayout.NextField(labels[3], detailLayout);
-                ImGui.TextUnformatted(entry.HexValue);
+                OmniControls.TableTextCentered(entry.HexValue, rowContentHeight);
 
                 rowLayout.EndRow();
             }

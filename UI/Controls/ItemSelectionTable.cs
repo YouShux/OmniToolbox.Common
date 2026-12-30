@@ -29,6 +29,9 @@ public static class ItemSelectionTable
             Layouts.Add(layoutID, layout);
         }
         layout.UpdateItems(rows);
+        using var cellPaddingScope = ImRaii.PushStyle(
+            ImGuiStyleVar.CellPadding,
+            OmniControls.SelectableTableCellPadding());
         var iconSize = OmniTheme.TableItemIconSize();
         var deleteButtonSize = OmniControls.CompactButtonSize(OmniLoc.Get("Common.Delete"));
         var rowContentHeight = MathF.Max(iconSize, MathF.Max(OmniTheme.CheckboxSize(), deleteButtonSize.Y));
@@ -44,8 +47,10 @@ public static class ItemSelectionTable
         rowContentHeight = MathF.Max(rowContentHeight, layout.Measure(nameWidth, iconSize, false));
         var cellPadding = ImGui.GetStyle().CellPadding.Y * 2f;
         var rowHeight = rowContentHeight + cellPadding;
-        var tableHeight = OmniTheme.SmallButtonSize().Y + cellPadding +
-                          rowHeight * Math.Clamp(rows.Count, 1, 5) + OmniTheme.BorderThickness() * 2f;
+        var headerBlock = OmniTheme.SmallButtonSize().Y + cellPadding + OmniTheme.BorderThickness() * 2f;
+        var tableHeight = OmniControls.AdaptiveInlineTableHeight(
+            headerBlock + rowHeight * Math.Max(rows.Count, 1),
+            headerBlock + rowHeight * 4f);
 
         using var idScope = ImRaii.PushId(id);
         using var table = ImRaii.Table(
@@ -280,16 +285,25 @@ public static class ItemSelectionTable
         var cellPosition = ImGui.GetCursorScreenPos();
         var iconPosition = new Vector2(
             cellPosition.X,
-            cellPosition.Y + (stacked ? 0f : MathF.Max(0f, (cellHeight - iconSize) * 0.5f)));
+            cellPosition.Y + (stacked ? 0f : MathF.Floor(MathF.Max(0f, (cellHeight - iconSize) * 0.5f))));
         ImGui.SetCursorScreenPos(iconPosition);
         if (LuminaGetter.TryGetRow<Item>(itemID, out var item))
         {
-            FramedGameIcon.DrawItem(item, new Vector2(iconSize), itemHQ);
+            var drawFrame = !Items.ItemCategoryMap.IsCurrency(item);
+            var opticalOffsetY = drawFrame ? iconSize * (0.078f - 0.042f) * 0.5f : 0f;
+            ImGui.Dummy(new Vector2(iconSize));
+            FramedGameIcon.Draw(
+                item.Icon,
+                iconPosition + new Vector2(0f, opticalOffsetY),
+                new Vector2(iconSize),
+                itemHQ: itemHQ,
+                drawFrame: drawFrame,
+                itemID: item.RowId);
             if (isCollected)
             {
                 FramedGameIcon.DrawCollectedCheck(
                     ImGui.GetWindowDrawList(),
-                    iconPosition,
+                    iconPosition + new Vector2(0f, opticalOffsetY),
                     new Vector2(iconSize),
                     26f);
             }
@@ -305,7 +319,7 @@ public static class ItemSelectionTable
             : OmniTextMeasurements.Measure(itemName);
         var textPosition = new Vector2(
             cellPosition.X + (stacked ? 0f : iconSize + textSpacing),
-            cellPosition.Y + (stacked ? iconSize + textSpacing : MathF.Max(0f, (cellHeight - textSize.Y) * 0.5f)));
+            cellPosition.Y + (stacked ? iconSize + textSpacing : MathF.Floor(MathF.Max(0f, (cellHeight - textSize.Y) * 0.5f))));
         OmniControls.DrawTextWrapped(itemName, textPosition, wrapWidth, ImGui.GetColorU32(ImGuiCol.Text));
         ImGui.SetCursorScreenPos(textPosition);
         ImGui.Dummy(new Vector2(
