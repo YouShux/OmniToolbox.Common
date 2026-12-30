@@ -171,6 +171,8 @@ public sealed unsafe class OmniCraftRunner : IDisposable
         var elapsedMs = IsBusy && sessionStartedAtTick > 0
             ? Math.Max(0, Environment.TickCount64 - sessionStartedAtTick)
             : 0L;
+        var targetHQ = activeRecipe is { CanHQ: true } &&
+                       (activeRequest?.RequireHQ == true || resolvedGoal != CraftGoal.Finish);
         return new OmniCraftSnapshot(
             IsBusy,
             IsStopping,
@@ -189,7 +191,8 @@ public sealed unsafe class OmniCraftRunner : IDisposable
             elapsedMs,
             lastError,
             lastChance,
-            liveTracker.StepCount);
+            liveTracker.StepCount,
+            targetHQ);
     }
 
     public void AttachMaintenanceServices

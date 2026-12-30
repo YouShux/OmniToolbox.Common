@@ -74,7 +74,8 @@ public readonly record struct OmniCraftSnapshot
     long   ElapsedMs,
     string LastError,
     float  LastChance,
-    int    CurrentStep
+    int    CurrentStep,
+    bool   TargetHQ = false
 )
 {
     public JsonObject ToJSON() => new()
@@ -96,7 +97,8 @@ public readonly record struct OmniCraftSnapshot
         ["elapsedMs"]        = ElapsedMs,
         ["error"]            = string.IsNullOrEmpty(LastError) ? null : LastError,
         ["chance"]           = MathF.Round(LastChance, 4),
-        ["currentStep"]      = CurrentStep
+        ["currentStep"]      = CurrentStep,
+        ["targetHQ"]         = TargetHQ
     };
 }
 
