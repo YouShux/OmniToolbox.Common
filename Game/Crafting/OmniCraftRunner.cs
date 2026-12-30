@@ -65,7 +65,7 @@ public sealed unsafe class OmniCraftRunner : IDisposable
     private readonly OmniCraftDefaults defaults;
     private readonly OperationTracker  operationTracker = new("AutoCraft");
     private readonly CraftLiveTracker  liveTracker      = new(SirenCraftEngine.Instance);
-    private readonly CraftAutoPilot    autoPilot        = new() { IntervalMs = 50 };
+    private readonly CraftAutoPilot    autoPilot        = new() { IntervalMs = OmniCraftDefaults.DEFAULT_ACTION_DELAY_MS };
 
     private Func<IAutoRepairService?>?        getAutoRepair;
     private Func<IMateriaExtractionService?>? getMateriaExtraction;
@@ -830,6 +830,10 @@ public sealed unsafe class OmniCraftRunner : IDisposable
         if (liveTracker.Advice is { IsValid: true } currentAdvice)
             lastChance = currentAdvice.Chance;
 
+        autoPilot.IntervalMs = Math.Clamp(
+            defaults.ActionDelayMs,
+            OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+            OmniCraftDefaults.MAX_ACTION_DELAY_MS);
         var next = autoPilot.Next(liveTracker, now, OmniCraftGameReader.IsActionUsable);
         if (autoPilot.StoppedReason is { Length: > 0 } stopReason)
         {
@@ -1572,6 +1576,10 @@ public sealed unsafe class OmniCraftRunner : IDisposable
         if (liveTracker.Advice is { IsValid: true } currentAdvice)
             lastChance = currentAdvice.Chance;
 
+        autoPilot.IntervalMs = Math.Clamp(
+            defaults.ActionDelayMs,
+            OmniCraftDefaults.MIN_ACTION_DELAY_MS,
+            OmniCraftDefaults.MAX_ACTION_DELAY_MS);
         var next = autoPilot.Next(liveTracker, now, OmniCraftGameReader.IsActionUsable);
         if (autoPilot.StoppedReason is { Length: > 0 } stopReason)
         {

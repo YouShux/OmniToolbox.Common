@@ -29,9 +29,14 @@ public enum OmniCraftSessionOutcome : byte
 
 public sealed class OmniCraftDefaults
 {
+    public const int MIN_ACTION_DELAY_MS     = 0;
+    public const int MAX_ACTION_DELAY_MS     = 1_000;
+    public const int DEFAULT_ACTION_DELAY_MS = 500;
+
     public CraftGoal             DefaultGoal             { get; set; } = CraftGoal.Best;
     public CraftHQMaterialPolicy HQMaterialPolicy        { get; set; } = CraftHQMaterialPolicy.AutoMinimal;
     public CraftSpecialistPolicy SpecialistPolicy        { get; set; } = CraftSpecialistPolicy.ExpertOnly;
+    public int                   ActionDelayMs           { get; set; } = DEFAULT_ACTION_DELAY_MS;
     public uint                  FoodItemID              { get; set; }
     public bool                  FoodIsHQ                { get; set; } = true;
     public uint                  PotionItemID            { get; set; }
