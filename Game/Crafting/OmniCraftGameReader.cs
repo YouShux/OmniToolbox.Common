@@ -45,9 +45,20 @@ internal static unsafe class OmniCraftGameReader
     private const uint STATUS_WELL_FED  = 48;
     private const uint STATUS_MEDICATED = 49;
 
+    private readonly record struct IndexedConsumable
+    (
+        uint   ItemID,
+        uint   IconID,
+        uint   ItemLevel,
+        bool   IsPotion,
+        bool   CanBeHQ,
+        string StatNQ,
+        string StatHQ
+    );
+
     private static readonly Dictionary<uint, bool>                                       ManipulationCache          = [];
     private static readonly Dictionary<uint, (uint FoodParamID, uint ItemID, bool IsHQ)> CraftingConsumablesByParam = [];
-    private static readonly List<(uint ItemID, bool IsPotion, bool CanBeHQ)>             CraftingConsumableItems    = [];
+    private static readonly List<IndexedConsumable>                                      CraftingConsumableItems    = [];
     private static bool consumableIndexBuilt;
 
     public static bool IsSynthesisVisible()
@@ -142,16 +153,19 @@ internal static unsafe class OmniCraftGameReader
             {
                 var hqCount = manager->GetInventoryItemCount(entry.ItemID, isHq: true);
                 if (hqCount > 0)
-                    results.Add(new(entry.ItemID, true, hqCount, GetItemName(entry.ItemID)));
+                    results.Add(new(entry.ItemID, entry.IconID, entry.ItemLevel, true, hqCount, GetItemName(entry.ItemID), entry.StatHQ));
             }
 
             var nqCount = manager->GetInventoryItemCount(entry.ItemID, isHq: false);
             if (nqCount > 0)
-                results.Add(new(entry.ItemID, false, nqCount, GetItemName(entry.ItemID)));
+                results.Add(new(entry.ItemID, entry.IconID, entry.ItemLevel, false, nqCount, GetItemName(entry.ItemID), entry.StatNQ));
         }
 
         results.Sort(static (a, b) =>
         {
+            var lvCmp = b.ItemLevel.CompareTo(a.ItemLevel);
+            if (lvCmp != 0)
+                return lvCmp;
             var idCmp = b.ItemID.CompareTo(a.ItemID);
             if (idCmp != 0)
                 return idCmp;
@@ -675,7 +689,14 @@ internal static unsafe class OmniCraftGameReader
             if (!hasCraftParam)
                 continue;
 
-            CraftingConsumableItems.Add((item.RowId, isPotion, item.CanBeHq));
+            CraftingConsumableItems.Add(new(
+                item.RowId,
+                item.Icon,
+                item.LevelItem.RowId,
+                isPotion,
+                item.CanBeHq,
+                FormatConsumableStats(food, isHQ: false),
+                item.CanBeHq ? FormatConsumableStats(food, isHQ: true) : string.Empty));
 
             var flag = isPotion ? 1u : 0u;
             var nqKey = ((uint)action.Data[1] << 1) | flag;
@@ -688,5 +709,32 @@ internal static unsafe class OmniCraftGameReader
                 CraftingConsumablesByParam.TryAdd(hqKey, (hqParam, item.RowId, true));
             }
         }
+    }
+
+    private static string FormatConsumableStats(ItemFood food, bool isHQ)
+    {
+        List<string>? parts = null;
+        for (var i = 0; i < food.Params.Count; i++)
+        {
+            var bonus = food.Params[i];
+            if (bonus.BaseParam.RowId is not (11 or 70 or 71) || bonus.BaseParam.ValueNullable is not { } baseParam)
+                continue;
+
+            var value = isHQ ? bonus.ValueHQ : bonus.Value;
+            if (value == 0)
+                continue;
+
+            var paramName = baseParam.Name.ToString();
+            if (string.IsNullOrWhiteSpace(paramName))
+                continue;
+
+            var max = isHQ ? bonus.MaxHQ : bonus.Max;
+            var piece = bonus.IsRelative
+                ? $"{paramName} +{value}% ({max})"
+                : $"{paramName} +{value}";
+            (parts ??= []).Add(piece);
+        }
+
+        return parts is null ? string.Empty : string.Join(" · ", parts);
     }
 }

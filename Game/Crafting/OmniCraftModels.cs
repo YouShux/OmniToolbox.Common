@@ -160,9 +160,12 @@ public sealed record OmniCraftResult
 public readonly record struct CraftingConsumableOption
 (
     uint   ItemID,
+    uint   IconID,
+    uint   ItemLevel,
     bool   IsHQ,
     int    Count,
-    string Name
+    string Name,
+    string StatSummary
 );
 
 public readonly record struct SelectedRecipeIngredientStatus

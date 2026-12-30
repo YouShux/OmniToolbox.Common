@@ -192,6 +192,9 @@ public static class OmniCraftService
     public static string GetItemName(uint itemID) =>
         OmniCraftGameReader.GetItemName(itemID);
 
+    public static uint GetItemIconID(uint itemID) =>
+        OmniCraftGameReader.GetItemIconID(itemID);
+
     public static bool TryFindRecipeForItem(uint itemID, out uint recipeID) =>
         OmniCraftGameReader.TryFindRecipeForItem(itemID, out recipeID);
 

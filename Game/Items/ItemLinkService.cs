@@ -48,7 +48,7 @@ public static unsafe class ItemLinkService
 
         var baseName = DalamudServices.SeStringEvaluator is { } evaluator
             ? evaluator.Evaluate(itemRow.Name).ToString()
-            : itemRow.Name.ExtractText();
+            : itemRow.Name.ToString();
         var linkedName = FormatLinkedItemName(baseName, baseItem.Kind);
         var linkedQuality = ResolveLinkedItemQuality(itemRow.Rarity);
         var placeholder = ResolveItemLinkPlaceholder();
@@ -84,7 +84,7 @@ public static unsafe class ItemLinkService
     {
         if (LuminaGetter.TryGetRow<TextCommandParam>(ITEM_LINK_TEXT_PARAM_ROW_ID, out var param))
         {
-            var token = param.Param.ExtractText();
+            var token = param.Param.ToString();
             if (!string.IsNullOrWhiteSpace(token))
             {
                 return token;
