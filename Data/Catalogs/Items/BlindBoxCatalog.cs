@@ -19,6 +19,20 @@ public static class BlindBoxCatalog
         24848,
         31357,
         33797,
+        16170,
+        16171,
+        16172,
+        16173,
+        23223,
+        23224,
+        23225,
+        38945,
+        38946,
+        38947,
+        47104,
+        47105,
+        47106,
+        47742,
         10077,
         10128,
         10129,
@@ -27,6 +41,10 @@ public static class BlindBoxCatalog
         17702,
         28652
     ]);
+
+    private static readonly FrozenSet<uint> BlindBoxItemIds = OrderedBlindBoxItemIds.ToFrozenSet();
+
+    public static bool IsBlindBox(uint itemID) => BlindBoxItemIds.Contains(itemID);
 
     internal static IReadOnlyDictionary<uint, IReadOnlyList<uint>> SupplementalDropPools { get; } =
         new Dictionary<uint, IReadOnlyList<uint>>

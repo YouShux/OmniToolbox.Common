@@ -28,6 +28,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private readonly FrozenDictionary<uint, ulong>                           itemSourceRanges;
     private readonly FrozenDictionary<uint, uint[]>                          itemSetItemIDs;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             blindBoxDropPools;
+    private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             containerDropPools;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             tooltipContainerDropPools;
     private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> blueMageSources;
     private readonly FrozenDictionary<uint, IReadOnlyList<BlueSpellSource>>  blueSpellRows;
@@ -95,6 +96,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         AddCurrentMogStationSources(itemRows);
         AddPromotionalUnlockSources(itemRows);
         AddContainerSources(itemRows, itemsByID, containerDropPools, preparedText?.ItemNames, preparedText?.ContainerSourceRows);
+        this.containerDropPools   = BuildContainerDropPools(containerDropPools, itemsByID, itemSetItemIDs);
         tooltipContainerDropPools = BuildTooltipContainerDropPools(containerDropPools, itemsByID);
         cancellationToken.ThrowIfCancellationRequested();
         AddCraftingSources(itemRows);
@@ -317,6 +319,13 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
             ? itemIds
             : Array.Empty<uint>();
 
+    public IReadOnlyDictionary<uint, IReadOnlyList<uint>> ContainerDropPools => containerDropPools;
+
+    public IReadOnlyList<uint> GetContainerDropPool(uint containerItemID) =>
+        containerDropPools.TryGetValue(containerItemID, out var itemIds)
+            ? itemIds
+            : Array.Empty<uint>();
+
     public IReadOnlyDictionary<uint, IReadOnlyList<uint>> TooltipContainerDropPools => tooltipContainerDropPools;
 
     public IReadOnlyList<uint> GetTooltipContainerDropPool(uint containerItemID) =>
@@ -392,6 +401,44 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
                 categoryBuildCancellation.Dispose();
             }
         }
+    }
+
+    private static FrozenDictionary<uint, IReadOnlyList<uint>> BuildContainerDropPools
+    (
+        Dictionary<uint, HashSet<uint>> containerDropPools,
+        IReadOnlyDictionary<uint, Item> itemsByID,
+        FrozenDictionary<uint, uint[]>  itemSetItemIDs
+    )
+    {
+        var result = new Dictionary<uint, IReadOnlyList<uint>>(containerDropPools.Count);
+        foreach (var (containerItemID, rawPool) in containerDropPools)
+        {
+            if (containerItemID == 0 ||
+                !itemsByID.ContainsKey(containerItemID) ||
+                itemSetItemIDs.ContainsKey(containerItemID))
+            {
+                continue;
+            }
+
+            List<uint>? validItems = null;
+            foreach (var dropItemID in rawPool)
+            {
+                if (dropItemID != 0 && dropItemID != containerItemID && itemsByID.ContainsKey(dropItemID))
+                {
+                    (validItems ??= []).Add(dropItemID);
+                }
+            }
+
+            if (validItems is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            validItems.Sort();
+            result[containerItemID] = Array.AsReadOnly(validItems.ToArray());
+        }
+
+        return result.ToFrozenDictionary();
     }
 
     private static FrozenDictionary<uint, IReadOnlyList<uint>> BuildTooltipContainerDropPools

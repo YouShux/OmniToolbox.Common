@@ -55,24 +55,38 @@ public sealed partial class CollectionSourceService
         var containerNames = new Dictionary<uint, string>();
         foreach (var (itemID, sourceItemID, sourceType) in rows)
         {
+            // 上游 ItemSupplement.csv 存在自引用与反向脏行（如装备误标为容器），自身与装备不能作为容器来源。
+            if (itemID == sourceItemID)
+            {
+                continue;
+            }
+
+            var hasSourceItem = itemsByID.TryGetValue(sourceItemID, out var sourceItem);
+            var category = sourceType switch
+            {
+                2 or 4 => CollectionSourceCategory.Other,
+                5 => CollectionSourceCategory.RestorationZone,
+                3 when hasSourceItem && sourceItem.FilterGroup == 18 =>
+                    CollectionSourceCategory.TreasureHunts,
+                _ => CollectionSourceCategory.Container
+            };
+            if (category == CollectionSourceCategory.Container &&
+                hasSourceItem &&
+                sourceItem.EquipSlotCategory.RowId != 0)
+            {
+                continue;
+            }
+
             if (!containerNames.TryGetValue(sourceItemID, out var containerName))
             {
                 if (preparedNames is not null)
                     containerName = preparedNames.GetValueOrDefault(sourceItemID, FormattableString.Invariant($"#{sourceItemID}"));
                 else
-                    containerName = itemsByID.TryGetValue(sourceItemID, out var container)
-                        ? container.Name.ToString()
+                    containerName = hasSourceItem
+                        ? sourceItem.Name.ToString()
                         : FormattableString.Invariant($"#{sourceItemID}");
                 containerNames.Add(sourceItemID, containerName);
             }
-            var category = sourceType switch
-            {
-                2 or 4 => CollectionSourceCategory.Other,
-                5 => CollectionSourceCategory.RestorationZone,
-                3 when itemsByID.TryGetValue(sourceItemID, out var sourceItem) && sourceItem.FilterGroup == 18 =>
-                    CollectionSourceCategory.TreasureHunts,
-                _ => CollectionSourceCategory.Container
-            };
             AddSource(itemRows, itemID, new(
                 category,
                 sourceItemID,
@@ -100,7 +114,7 @@ public sealed partial class CollectionSourceService
         var rows = new List<(uint ItemID, uint SourceItemID, uint SourceType)>();
         foreach (var row in EmbeddedData.GetItemCatalog().ItemSupplements)
         {
-            if (row.ItemID != 0 && row.SourceItemID != 0 &&
+            if (row.ItemID != 0 && row.SourceItemID != 0 && row.ItemID != row.SourceItemID &&
                 row.Source is >= 2 and <= 19)
                 rows.Add((row.ItemID, row.SourceItemID, row.Source));
         }

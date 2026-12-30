@@ -15,6 +15,11 @@
       "path": "OmniToolbox.TreePublic/Automation/AutoGather/GatherWorldLocations.json.gz",
       "source": "https://github.com/FFXIV-CombatReborn/GatherBuddyReborn/blob/cde1b8fd9bc0f3be29aa21d815b125f2a7f5d03b/GatherBuddy/CustomInfo/world_locations.json",
       "version": "Apache-2.0 / cde1b8fd9bc0f3be29aa21d815b125f2a7f5d03b (4064 GatheringPoint keys, 6191 spawn coordinates)"
+    },
+    "sirenCraftValueNet": {
+      "path": "OmniToolbox.Common/Data/Crafting/expert.net",
+      "source": "https://github.com/extrant/SirenCraft/blob/07ef816f4834360f24b94c8193d5c48d018f2098/data/solver/expert.net",
+      "version": "MIT / 07ef816f4834360f24b94c8193d5c48d018f2098 (SirenCraft 2-ply expectimax + SIMD value network)"
     }
   },
   "resources": [

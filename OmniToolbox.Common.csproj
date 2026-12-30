@@ -45,6 +45,8 @@
     <EmbeddedResource Include="Data\Resources\UI\边框.png"
                       Link="Resources\边框.png"
                       LogicalName="OmniToolbox.Resources.边框.png" />
+    <EmbeddedResource Include="Data\Crafting\expert.net"
+                      LogicalName="OmniToolbox.Data.Crafting.expert.net" />
   </ItemGroup>
 
   <ItemGroup>
