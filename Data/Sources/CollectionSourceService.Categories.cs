@@ -136,9 +136,9 @@ public sealed partial class CollectionSourceService
                    npc.CostInfos.Any(cost => cost.ItemID == 1) &&
                    npc.CostInfos.All(cost => cost.ItemID == 1));
 
-    private static Dictionary<uint, uint> CreateCategoryMap(FrozenDictionary<uint, uint> seeds)
+    private static Dictionary<uint, ulong> CreateCategoryMap(FrozenDictionary<uint, ulong> seeds)
     {
-        var categories = new Dictionary<uint, uint>(seeds.Count);
+        var categories = new Dictionary<uint, ulong>(seeds.Count);
         foreach (var (itemId, mask) in seeds)
         {
             categories.Add(itemId, mask);
@@ -147,7 +147,7 @@ public sealed partial class CollectionSourceService
         return categories;
     }
 
-    private static FrozenSet<CollectionSourceCategory> BuildCategorySet(uint mask)
+    private static FrozenSet<CollectionSourceCategory> BuildCategorySet(ulong mask)
     {
         var list = new List<CollectionSourceCategory>(BitOperations.PopCount(mask));
         while (mask != 0)
@@ -159,9 +159,9 @@ public sealed partial class CollectionSourceService
         return list.ToFrozenSet();
     }
 
-    private FrozenDictionary<uint, uint> ResolveCategories
+    private FrozenDictionary<uint, ulong> ResolveCategories
     (
-        Dictionary<uint, uint>                   categories,
+        Dictionary<uint, ulong>                  categories,
         IReadOnlyDictionary<uint, HashSet<uint>> dependencies,
         CancellationToken                        cancellationToken = default
     )
@@ -186,14 +186,14 @@ public sealed partial class CollectionSourceService
 
     private static void PropagateCategories
     (
-        Dictionary<uint, uint>                   categories,
+        Dictionary<uint, ulong>                  categories,
         IReadOnlyDictionary<uint, HashSet<uint>> dependencies,
         CancellationToken                        cancellationToken = default
     )
     {
-        const uint NON_PROPAGATED_MASK =
-            (1u << (int)CollectionSourceCategory.Shop) |
-            (1u << (int)CollectionSourceCategory.Container);
+        const ulong NON_PROPAGATED_MASK =
+            (1UL << (int)CollectionSourceCategory.Shop) |
+            (1UL << (int)CollectionSourceCategory.Container);
 
         for (var depth = 0; depth < 10; depth++)
         {
@@ -266,7 +266,7 @@ public sealed partial class CollectionSourceService
     }
 
     private static (
-        Dictionary<uint, uint> Categories,
+        Dictionary<uint, ulong> Categories,
         Dictionary<uint, HashSet<uint>> ShopDependencies,
         HashSet<uint> RestrictedItems,
         List<uint> GilShopItemIDs) BuildCategorySeeds
@@ -277,7 +277,7 @@ public sealed partial class CollectionSourceService
         CancellationToken                                   cancellationToken
     )
     {
-        var categories = new Dictionary<uint, uint>(itemRows.Count);
+        var categories = new Dictionary<uint, ulong>(itemRows.Count);
         var dependencies = new Dictionary<uint, HashSet<uint>>();
         var restrictedItems = new HashSet<uint>();
         var gilShopItemIDs = new List<uint>();
@@ -352,8 +352,8 @@ public sealed partial class CollectionSourceService
 
     private static void AddCurrencyCategories
     (
-        Dictionary<uint, uint> categories,
-        IEnumerable<Item>      items
+        Dictionary<uint, ulong> categories,
+        IEnumerable<Item>       items
     )
     {
         for (var index = 0; index < FixedCurrencyCategories.Length; index++)
@@ -428,12 +428,12 @@ public sealed partial class CollectionSourceService
 
     private static void AddCategory
     (
-        Dictionary<uint, uint>   categories,
+        Dictionary<uint, ulong>  categories,
         uint                     itemID,
         CollectionSourceCategory category
     )
     {
-        categories[itemID] = categories.GetValueOrDefault(itemID) | (1u << (int)category);
+        categories[itemID] = categories.GetValueOrDefault(itemID) | (1UL << (int)category);
     }
 
     private static void AddDependency

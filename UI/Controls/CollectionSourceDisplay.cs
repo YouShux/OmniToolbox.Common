@@ -41,7 +41,15 @@ public static unsafe class CollectionSourceDisplay
         [CollectionSourceCategory.TreasureHunts] = 61808,
         [CollectionSourceCategory.RestorationZone] = 61815,
         [CollectionSourceCategory.FieldOperations] = 61837,
-        [CollectionSourceCategory.IslandSanctuary] = 61847
+        [CollectionSourceCategory.IslandSanctuary] = 61847,
+        [CollectionSourceCategory.MonsterDrop] = 61805,
+        [CollectionSourceCategory.Gathering] = 60438,
+        [CollectionSourceCategory.Desynthesis] = 120,
+        [CollectionSourceCategory.Reduction] = 121,
+        [CollectionSourceCategory.RetainerVenture] = 61818,
+        [CollectionSourceCategory.Levequest] = 61811,
+        [CollectionSourceCategory.Gardening] = 60153,
+        [CollectionSourceCategory.WondrousTails] = 61825
     }.ToFrozenDictionary();
 
     public static uint GetIconID
@@ -105,6 +113,14 @@ public static unsafe class CollectionSourceDisplay
         CollectionSourceCategory.RestorationZone => "Collection.Source.RestorationZone",
         CollectionSourceCategory.FieldOperations => "Collection.Source.FieldOperations",
         CollectionSourceCategory.IslandSanctuary => "Collection.Source.IslandSanctuary",
+        CollectionSourceCategory.MonsterDrop => "Collection.Source.MonsterDrop",
+        CollectionSourceCategory.Gathering => "Collection.Source.Gathering",
+        CollectionSourceCategory.Desynthesis => "Collection.Source.Desynthesis",
+        CollectionSourceCategory.Reduction => "Collection.Source.Reduction",
+        CollectionSourceCategory.RetainerVenture => "Collection.Source.RetainerVenture",
+        CollectionSourceCategory.Levequest => "Collection.Source.Levequest",
+        CollectionSourceCategory.Gardening => "Collection.Source.Gardening",
+        CollectionSourceCategory.WondrousTails => "Collection.Source.WondrousTails",
         _ => throw new ArgumentOutOfRangeException(nameof(category), category, null)
     });
 

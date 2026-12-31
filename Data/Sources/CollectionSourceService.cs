@@ -20,9 +20,10 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private static readonly FrozenSet<CollectionSourceCategory> EmptyCategories =
         Array.Empty<CollectionSourceCategory>().ToFrozenSet();
     private static readonly FrozenSet<uint>                     EmptyItemIDs    = Array.Empty<uint>().ToFrozenSet();
-    private static readonly ConcurrentDictionary<uint, FrozenSet<CollectionSourceCategory>> CategorySetsByMask = new();
+    private static readonly ConcurrentDictionary<ulong, FrozenSet<CollectionSourceCategory>> CategorySetsByMask = new();
 
     private readonly FrozenSet<uint>                                         unobtainableItemIds;
+    private readonly FrozenSet<uint>                                         mogStationItemIds;
     private readonly CollectionSource[]                                      sourcePool;
     private readonly int[]                                                   itemSourceIndices;
     private readonly FrozenDictionary<uint, ulong>                           itemSourceRanges;
@@ -33,7 +34,13 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private readonly FrozenDictionary<uint, IReadOnlyList<CollectionSource>> blueMageSources;
     private readonly FrozenDictionary<uint, IReadOnlyList<BlueSpellSource>>  blueSpellRows;
     private readonly FrozenDictionary<uint, uint>                            relicAchievementIds;
-    private FrozenDictionary<uint, uint>?                                    categorySeeds;
+    private readonly FrozenDictionary<uint, FishingWindowCondition>          fishingConditionsByItemID;
+    private FrozenDictionary<uint, uint[]>?                                  desynthOutputsBySourceItemID;
+    private FrozenDictionary<uint, uint[]>?                                  reductionOutputsBySourceItemID;
+    private FrozenDictionary<uint, (uint ClassJobCategoryID, byte Level)>?   retainerVenturesByItemID;
+    private FrozenSet<uint>?                                                 leveRewardItemIDs;
+    private readonly object                                                  lazySupplementalLock = new();
+    private FrozenDictionary<uint, ulong>?                                   categorySeeds;
     private Dictionary<uint, HashSet<uint>>?                                 wikiShopDependencies;
     private readonly FrozenDictionary<uint, IReadOnlyList<uint>>             exchangeTargetsByCostItemID;
     private FrozenSet<uint>                                                  openingStageRestrictedItemIds;
@@ -41,7 +48,7 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
     private readonly CancellationTokenSource                                 categoryBuildCancellation;
     private Task?                                                            exchangeCategoryTask;
     private int                                                              exchangeBuildStarted;
-    private FrozenDictionary<uint, uint>                                     itemCategoryMasks;
+    private FrozenDictionary<uint, ulong>                                    itemCategoryMasks;
     private FrozenSet<uint>                                                  purchasableItemIds            = EmptyItemIDs;
     private long                                                             revision;
     private readonly object                                                  disposalLock                  = new();
@@ -78,7 +85,9 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         var containerDropPools = wikiSources.ContainerDropPools;
         var itemRows = wikiSources.ItemSources;
         var relicAchievements = new Dictionary<uint, uint>();
-        AddFishingSources(itemRows, fishingDocument, preparedText, cancellationToken);
+        var fishingConditions = new Dictionary<uint, FishingWindowCondition>();
+        AddFishingSources(itemRows, fishingConditions, fishingDocument, preparedText, cancellationToken);
+        fishingConditionsByItemID = fishingConditions.ToFrozenDictionary();
         AddRelicMaterialSources(itemRows);
 
         EmbeddedData.ReadRows("RelicItemIdToAchievement.csv", csv =>
@@ -190,6 +199,19 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
         });
 
         AddSupplementalSourceLocations(itemRows);
+        var mogStationItems = new HashSet<uint>();
+        foreach (var (itemID, sources) in itemRows)
+        {
+            foreach (var source in sources)
+            {
+                if (source.Category == CollectionSourceCategory.MogStation)
+                {
+                    mogStationItems.Add(itemID);
+                    break;
+                }
+            }
+        }
+        mogStationItemIds = mogStationItems.ToFrozenSet();
         (sourcePool, itemSourceIndices, itemSourceRanges) = FreezePooled(itemRows);
         blueMageSources     = BuildBlueMageSources(blueSpellDetails);
         blueSpellRows       = blueSpellDetails.ToFrozenDictionary(
@@ -369,12 +391,207 @@ public sealed partial class CollectionSourceService : IAsyncDisposable
             : ItemAvailability.Obtainable;
     }
 
+    public bool IsMogStationItem(uint itemID) => mogStationItemIds.Contains(itemID);
+
+    public bool IsMogStationExclusive(uint itemID)
+    {
+        if (!mogStationItemIds.Contains(itemID))
+            return false;
+        if (GetItemAvailability(itemID) == ItemAvailability.Purchasable)
+            return false;
+
+        var sources = GetItemSources(itemID);
+        for (var index = 0; index < sources.Count; index++)
+        {
+            if (sources[index].Category is not (CollectionSourceCategory.MogStation or
+                                                CollectionSourceCategory.Event or
+                                                CollectionSourceCategory.NoSource))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public bool IsInGameObtainable(uint itemID) =>
+        GetItemAvailability(itemID) != ItemAvailability.Unobtainable &&
+        !IsMogStationExclusive(itemID);
+
     public bool TryGetRelicAchievementID
     (
         uint     itemID,
         out uint achievementID
     ) =>
         relicAchievementIds.TryGetValue(itemID, out achievementID);
+
+    public bool TryGetFishingCondition
+    (
+        uint                       itemID,
+        out FishingWindowCondition condition
+    ) =>
+        fishingConditionsByItemID.TryGetValue(itemID, out condition);
+
+    public bool IsFishAvailableNowOrSoon
+    (
+        uint itemID,
+        long nowUnixSeconds,
+        int  soonMinutes = 30
+    )
+    {
+        if (!fishingConditionsByItemID.TryGetValue(itemID, out var condition))
+            return false;
+
+        var status = EorzeaWeatherCalculator.EvaluateFishingWindow(condition, nowUnixSeconds);
+        return status.HasWindow && (status.IsOpenNow || status.StartsInSeconds <= soonMinutes * 60L);
+    }
+
+    public IReadOnlyList<uint> GetDesynthOutputs(uint itemID)
+    {
+        if (itemID == 0)
+            return Array.Empty<uint>();
+        EnsureSupplementOutputIndexes();
+        return desynthOutputsBySourceItemID!.TryGetValue(itemID, out var outputs)
+            ? outputs
+            : Array.Empty<uint>();
+    }
+
+    public IReadOnlyList<uint> GetReductionOutputs(uint itemID)
+    {
+        if (itemID == 0)
+            return Array.Empty<uint>();
+        EnsureSupplementOutputIndexes();
+        return reductionOutputsBySourceItemID!.TryGetValue(itemID, out var outputs)
+            ? outputs
+            : Array.Empty<uint>();
+    }
+
+    public bool TryGetRetainerVentureSource
+    (
+        uint     itemID,
+        out uint classJobCategoryID,
+        out byte level
+    )
+    {
+        if (itemID == 0)
+        {
+            classJobCategoryID = 0;
+            level = 0;
+            return false;
+        }
+
+        EnsureExdSupplementalSources();
+        if (retainerVenturesByItemID!.TryGetValue(itemID, out var info))
+        {
+            classJobCategoryID = info.ClassJobCategoryID;
+            level = info.Level;
+            return true;
+        }
+
+        classJobCategoryID = 0;
+        level = 0;
+        return false;
+    }
+
+    public bool HasLeveRewardSource(uint itemID)
+    {
+        if (itemID == 0)
+            return false;
+
+        EnsureExdSupplementalSources();
+        return leveRewardItemIDs!.Contains(itemID);
+    }
+
+    private void EnsureSupplementOutputIndexes()
+    {
+        if (Volatile.Read(ref desynthOutputsBySourceItemID) is not null)
+            return;
+
+        lock (lazySupplementalLock)
+        {
+            if (desynthOutputsBySourceItemID is not null)
+                return;
+
+            var desynth = new Dictionary<uint, HashSet<uint>>();
+            var reduction = new Dictionary<uint, HashSet<uint>>();
+            foreach (var row in EmbeddedData.GetItemCatalog().ItemSupplements)
+            {
+                if (row.ItemID == 0 || row.SourceItemID == 0 || row.ItemID == row.SourceItemID)
+                    continue;
+                // 跳过基础碎晶/水晶/晶簇（ItemID 2..19），避免分解与精选摘要被碎晶刷屏。
+                if (row.ItemID is >= 2 and <= 19)
+                    continue;
+
+                Dictionary<uint, HashSet<uint>>? target = row.Source switch
+                {
+                    1 => desynth,
+                    2 => reduction,
+                    _ => null
+                };
+                if (target is null)
+                    continue;
+
+                if (!target.TryGetValue(row.SourceItemID, out var outputs))
+                {
+                    outputs = [];
+                    target.Add(row.SourceItemID, outputs);
+                }
+                outputs.Add(row.ItemID);
+            }
+
+            reductionOutputsBySourceItemID = reduction.ToFrozenDictionary(
+                static pair => pair.Key,
+                static pair => pair.Value.Order().ToArray());
+            Volatile.Write(
+                ref desynthOutputsBySourceItemID,
+                desynth.ToFrozenDictionary(
+                    static pair => pair.Key,
+                    static pair => pair.Value.Order().ToArray()));
+        }
+    }
+
+    private void EnsureExdSupplementalSources()
+    {
+        if (Volatile.Read(ref retainerVenturesByItemID) is not null)
+            return;
+
+        lock (lazySupplementalLock)
+        {
+            if (retainerVenturesByItemID is not null)
+                return;
+
+            var ventures = new Dictionary<uint, (uint ClassJobCategoryID, byte Level)>();
+            foreach (var task in LuminaGetter.Get<RetainerTask>())
+            {
+                if (task.RowId == 0 || task.IsRandom || task.Task.RowId == 0)
+                    continue;
+                if (!LuminaGetter.TryGetRow<RetainerTaskNormal>(task.Task.RowId, out var normal) ||
+                    normal.Item.RowId == 0)
+                    continue;
+
+                var itemID = normal.Item.RowId;
+                var level = task.RetainerLevel;
+                if (!ventures.TryGetValue(itemID, out var existing) || level < existing.Level)
+                    ventures[itemID] = (task.ClassJobCategory.RowId, level);
+            }
+
+            var leves = new HashSet<uint>();
+            foreach (var group in LuminaGetter.Get<LeveRewardItemGroup>())
+            {
+                if (group.RowId == 0)
+                    continue;
+                for (var i = 0; i < group.Item.Count; i++)
+                {
+                    var rewardID = group.Item[i].RowId;
+                    if (rewardID != 0)
+                        leves.Add(rewardID);
+                }
+            }
+
+            leveRewardItemIDs = leves.ToFrozenSet();
+            Volatile.Write(ref retainerVenturesByItemID, ventures.ToFrozenDictionary());
+        }
+    }
 
     /// <summary>取消来源分类构建，异步等待实际退出；重复调用等待同一个释放任务。</summary>
     public ValueTask DisposeAsync()

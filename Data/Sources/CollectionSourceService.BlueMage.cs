@@ -22,7 +22,8 @@ public sealed partial class CollectionSourceService
                     "hunt" => CollectionSourceCategory.TheHunt,
                     "jobquest" => CollectionSourceCategory.Quest,
                     "treasure" => CollectionSourceCategory.TreasureHunts,
-                    "levequests" or "map" or "special" => CollectionSourceCategory.Other,
+                    "levequests" => CollectionSourceCategory.Levequest,
+                    "map" or "special" => CollectionSourceCategory.Other,
                     _ => throw new InvalidDataException($"未知的青魔获取类型：{row.SourceType}")
                 };
                 CollectionSourceLocation? location = row.TerritoryID != 0 && row.X is { } x && row.Y is { } y

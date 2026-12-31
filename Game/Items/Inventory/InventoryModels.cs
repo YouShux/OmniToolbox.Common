@@ -44,7 +44,8 @@ public readonly record struct InventorySnapshotItem
     string                   HolderName = "",
     string                   OwnerName = "",
     HousingInventoryLocation HousingLocation = default,
-    uint                     OwnerWorldID = 0
+    uint                     OwnerWorldID = 0,
+    uint                     UnitPrice = 0
 );
 
 [Flags]

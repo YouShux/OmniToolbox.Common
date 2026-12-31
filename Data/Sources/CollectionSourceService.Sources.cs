@@ -64,7 +64,8 @@ public sealed partial class CollectionSourceService
             var hasSourceItem = itemsByID.TryGetValue(sourceItemID, out var sourceItem);
             var category = sourceType switch
             {
-                2 or 4 => CollectionSourceCategory.Other,
+                2 => CollectionSourceCategory.Reduction,
+                4 => CollectionSourceCategory.Gardening,
                 5 => CollectionSourceCategory.RestorationZone,
                 3 when hasSourceItem && sourceItem.FilterGroup == 18 =>
                     CollectionSourceCategory.TreasureHunts,

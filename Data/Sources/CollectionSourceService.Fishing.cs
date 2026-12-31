@@ -14,6 +14,7 @@ public sealed partial class CollectionSourceService
     private static void AddFishingSources
     (
         IDictionary<uint, HashSet<CollectionSource>> target,
+        IDictionary<uint, FishingWindowCondition>?   fishingConditions = null,
         JsonDocument?                                preparedDocument = null,
         PreparedSourceText?                          preparedText = null,
         CancellationToken                            cancellationToken = default
@@ -52,18 +53,36 @@ public sealed partial class CollectionSourceService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var itemID = item.GetProperty("i").GetUInt32();
+            var startHour = item.TryGetProperty("a", out var start) ? start.GetSingle() : 0f;
+            var endHour = item.TryGetProperty("b", out var end) ? end.GetSingle() : 24f;
+            var folkloreID = item.TryGetProperty("f", out var folklore) ? folklore.GetUInt32() : 0u;
+            var weatherIDs = ReadUIntArray(item, "w");
+            var prevWeatherIDs = ReadUIntArray(item, "v");
+            var spotIDs = ReadUIntArray(item, "s");
+            if (fishingConditions is not null && itemID != 0 && spotIDs.Length > 0)
+            {
+                fishingConditions[itemID] = new FishingWindowCondition(
+                    itemID,
+                    spotIDs,
+                    startHour,
+                    endHour,
+                    weatherIDs,
+                    prevWeatherIDs,
+                    folkloreID);
+            }
+
             var detailSuffix = string.Format(
                 CultureInfo.CurrentCulture,
                 OmniLoc.Get("Collection.Source.FishingDetail"),
-                item.TryGetProperty("f", out _) ? OmniLoc.Get("Common.Required") : OmniLoc.Get("Common.NotRequired"),
+                folkloreID != 0 ? OmniLoc.Get("Common.Required") : OmniLoc.Get("Common.NotRequired"),
                 GetFishingTime(item),
                 GetFishingWeather(item, preparedText?.WeatherNames));
-            foreach (var spotIdElement in item.GetProperty("s").EnumerateArray())
+            for (var spotIndex = 0; spotIndex < spotIDs.Length; spotIndex++)
             {
-                var spotID = spotIdElement.GetUInt32();
+                var spotID = spotIDs[spotIndex];
                 var spot = spots[spotID];
                 AddSource(target, itemID, new(
-                    CollectionSourceCategory.Other,
+                    CollectionSourceCategory.Gathering,
                     spotID,
                     string.Format(
                         CultureInfo.CurrentCulture,
@@ -76,6 +95,22 @@ public sealed partial class CollectionSourceService
                     spot.Location));
             }
         }
+    }
+
+    private static uint[] ReadUIntArray(JsonElement item, string propertyName)
+    {
+        if (!item.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var len = arr.GetArrayLength();
+        if (len == 0)
+            return [];
+
+        var result = new uint[len];
+        var index = 0;
+        foreach (var element in arr.EnumerateArray())
+            result[index++] = element.GetUInt32();
+        return result;
     }
 
     private static string GetFishingTime(JsonElement item)

@@ -55,7 +55,9 @@ public sealed partial class CollectionSourceService
             var description = source.Name ?? string.Empty;
             category = description switch
             {
-                "其他：理符" or "其他：通过理符获得" => (int)CollectionSourceCategory.Other,
+                "其他：理符" or "其他：通过理符获得" => (int)CollectionSourceCategory.Levequest,
+                "其他：分解获得" or "其他：通过分解获得" => (int)CollectionSourceCategory.Desynthesis,
+                "其他：特殊采集" => (int)CollectionSourceCategory.Gathering,
                 "其他：蜃景幻界新月岛" => (int)CollectionSourceCategory.FieldOperations,
                 "其他：女王古殿" or "其他：零式女王古殿" => (int)CollectionSourceCategory.Duty,
                 "其他：群狼盛宴" => (int)CollectionSourceCategory.PvP,
@@ -63,6 +65,8 @@ public sealed partial class CollectionSourceService
                 _ when category == (int)CollectionSourceCategory.CompanySeals &&
                        (description == "部队战绩兑换" || description.StartsWith("部队战绩兑换：", StringComparison.Ordinal)) =>
                     (int)CollectionSourceCategory.Shop,
+                _ when category == (int)CollectionSourceCategory.Other =>
+                    (int)ClassifyOtherWikiSourceCategory(description),
                 _ => category
             };
 
@@ -97,8 +101,6 @@ public sealed partial class CollectionSourceService
                 }
                 sourceID = conditionID;
             }
-            if ((CollectionSourceCategory)category == CollectionSourceCategory.Other && description == "幻卡对战")
-                category = (int)CollectionSourceCategory.NPCBattle;
             if ((CollectionSourceCategory)category == CollectionSourceCategory.Quest &&
                 sourceID != 0 &&
                 TryGetQuestName(sourceID, preparedQuestNames, out var questName))
@@ -240,6 +242,28 @@ public sealed partial class CollectionSourceService
             itemSources,
             blindBoxDropPools,
             containerDropPools);
+    }
+
+    private static CollectionSourceCategory ClassifyOtherWikiSourceCategory(string description)
+    {
+        if (description.Length == 0)
+            return CollectionSourceCategory.Other;
+
+        var separatorIndex = description.IndexOf('：');
+        var prefix = separatorIndex < 0 ? description : description[..separatorIndex];
+        return prefix switch
+        {
+            "掉落" => CollectionSourceCategory.MonsterDrop,
+            "采集" or "采集点" => CollectionSourceCategory.Gathering,
+            "道具分解" => CollectionSourceCategory.Desynthesis,
+            "精选" => CollectionSourceCategory.Reduction,
+            "雇员探险" => CollectionSourceCategory.RetainerVenture,
+            "理符" => CollectionSourceCategory.Levequest,
+            "栽培" or "种子" => CollectionSourceCategory.Gardening,
+            "天书奇谈" => CollectionSourceCategory.WondrousTails,
+            "幻卡对战" => CollectionSourceCategory.NPCBattle,
+            _ => CollectionSourceCategory.Other
+        };
     }
 
     private static bool TryGetQuestName

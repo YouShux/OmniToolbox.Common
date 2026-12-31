@@ -137,7 +137,15 @@ public enum CollectionSourceCategory
     FieldOperations = 22,
     IslandSanctuary = 23,
     NoSource = 24,
-    NPCBattle = 25
+    NPCBattle = 25,
+    MonsterDrop = 26,
+    Gathering = 27,
+    Desynthesis = 28,
+    Reduction = 29,
+    RetainerVenture = 30,
+    Levequest = 31,
+    Gardening = 32,
+    WondrousTails = 33
 }
 
 public readonly record struct CollectionSourceLocation
