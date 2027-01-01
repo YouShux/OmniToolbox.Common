@@ -20,6 +20,11 @@
       "path": "OmniToolbox.Common/Data/Crafting/expert.net",
       "source": "https://github.com/extrant/SirenCraft/blob/07ef816f4834360f24b94c8193d5c48d018f2098/data/solver/expert.net",
       "version": "MIT / 07ef816f4834360f24b94c8193d5c48d018f2098 (SirenCraft 2-ply expectimax + SIMD value network)"
+    },
+    "fishCatalog": {
+      "path": "OmniToolbox.Common/Data/Fishing/FishCatalog.json.gz",
+      "source": "https://fish.ffmomola.com/ + https://github.com/InitialDet/AutoHook",
+      "version": "BSD-3-Clause (AutoHook fish_list/bitetimers) + ffmomola normalFish/fishBaitAndMooch; update via tools/game-data/update-fish-catalog.mjs"
     }
   },
   "resources": [

@@ -344,6 +344,7 @@ public static class OmniCommandCatalog
         new("specialscenario", "自动特殊场景探索", "[区域ID/名称]", "打开场景探索窗口或开始指定区域", "SpecialScenarioExplorer", OmniCommandArguments.Optional),
         new("autohunt", "自动狩猎", "", "打开自动狩猎窗口", "AutoHunt", OmniCommandArguments.None),
         new("autotripletriadcollection", "自动幻卡收集", "", "打开自动幻卡收集窗口", "AutoTripleTriadCollection", OmniCommandArguments.None),
+        new("autologcompletion", "自动笔记补全", "", "打开自动笔记补全窗口", "AutoLogCompletion", OmniCommandArguments.None),
 #if DEBUG
         new("autobluemage", "自动青魔法", "", "打开自动青魔法窗口", "AutoBlueMage", OmniCommandArguments.None),
 #endif
@@ -366,7 +367,7 @@ public static class OmniCommandCatalog
         new("retainerbell", "一键交互雇员铃", "", "交互雇员铃", "AutoRetainer", OmniCommandArguments.None),
         new("retainercollect", "收取雇员", "", "静默收取并派遣到期雇员", "AutoRetainer", OmniCommandArguments.None),
         new("switchvnav", "自动切换寻路插件", "[navex|original]", "一键在原版 vnavmesh 与 Navex 之间切换，可附加 navex 或 original 指定目标版本", "AutoSwitchVnavmesh", OmniCommandArguments.Optional),
-        new("itematlasplanner", "工坊", "", "打开物品百科工坊清单窗口", "ItemAtlas", OmniCommandArguments.None),
+        new("itematlasplanner", "工坊", "", "打开工坊清单窗口", "AutoWorkshop", OmniCommandArguments.None),
         new("iteminfo", "物品信息", "[物品ID|名称]", "打开物品信息窗口，可指定物品 ID 或名称", "ItemAtlas", OmniCommandArguments.Optional),
         new("itematlassetup", "物品百科依赖一键配置", "", "自动卸载冲突旧版、安装或更新至最新版并启用“物品百科”依赖插件", "ItemAtlasPluginSetup", OmniCommandArguments.None),
         new("sendagentevent", "代理事件", "<AgentID> <事件类型> [参数...]", "发送指定 Agent 事件", null, OmniCommandArguments.Required)

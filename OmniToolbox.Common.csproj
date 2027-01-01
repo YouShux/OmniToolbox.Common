@@ -47,6 +47,8 @@
                       LogicalName="OmniToolbox.Resources.边框.png" />
     <EmbeddedResource Include="Data\Crafting\expert.net"
                       LogicalName="OmniToolbox.Data.Crafting.expert.net" />
+    <EmbeddedResource Include="Data\Fishing\FishCatalog.json.gz"
+                      LogicalName="OmniToolbox.Data.Fishing.FishCatalog.json.gz" />
   </ItemGroup>
 
   <ItemGroup>
