@@ -1874,29 +1874,8 @@ public sealed unsafe class OmniCraftRunner : IDisposable
     private static bool HasIngredientsForOneCraft(RecipeMetadata recipe) =>
         CalculateMaxCraftable(recipe, out _) >= 1;
 
-    private static int CalculateMaxCraftable(RecipeMetadata recipe, out bool requiresHQ)
-    {
-        requiresHQ = false;
-        var maxCraftable = int.MaxValue;
-        for (var i = 0; i < recipe.Ingredients.Length; i++)
-        {
-            var ing = recipe.Ingredients[i];
-            if (ing.ItemID == 0 || ing.Amount <= 0)
-                continue;
-
-            var nq = OmniCraftGameReader.CountInventoryItem(ing.ItemID, hqOnly: false);
-            var hq = OmniCraftGameReader.CountInventoryItem(ing.ItemID, hqOnly: true);
-            var total = nq + hq;
-            if (total < ing.Amount)
-                return 0;
-            if (nq < ing.Amount)
-                requiresHQ = true;
-
-            maxCraftable = Math.Min(maxCraftable, total / ing.Amount);
-        }
-
-        return maxCraftable == int.MaxValue ? 0 : maxCraftable;
-    }
+    private static int CalculateMaxCraftable(RecipeMetadata recipe, out bool requiresHQ) =>
+        OmniCraftGameReader.CalculateMaxCraftable(recipe, out requiresHQ);
 
     private static bool HasSpaceForResult(RecipeMetadata recipe)
     {

@@ -1,8 +1,11 @@
 using System.Collections.Frozen;
+using System.Text;
 using System.Threading;
+using Lumina.Data;
 using Lumina.Excel.Sheets;
 using OmenTools.Info.Game.ItemSource.Models;
 using OmenTools.Interop.Game.Lumina;
+using OmenTools.OmenService;
 using OmniToolbox.UI;
 
 namespace OmniToolbox.Collections;
@@ -42,6 +45,105 @@ public static class ItemSourceOrdering
     private static readonly Lock ShopNameLock = new();
     private static FrozenSet<string> cachedShopNames = FrozenSet<string>.Empty;
     private static long cachedShopNameRevision = -1;
+
+    /// <summary>
+    ///     规范化用于界面展示的商店名：在非日文客户端下将国服/国际服 EXD 遗留未汉化的日文商店名转为本地化文案，
+    ///     隐藏默认占位名“アイテムの購入”并去除空行与重复行；原生菜单匹配逻辑仍保留原始 ShopName。
+    /// </summary>
+    public static string FormatDisplayShopName(string? rawShopName, string emptyFallback = "-")
+    {
+        var isJapaneseClient = GameState.ClientLanguage == Language.Japanese;
+        var normalized = NormalizeShopNameForDisplay(
+            rawShopName,
+            isJapaneseClient,
+            static key => OmniLoc.Get(key));
+        return string.IsNullOrEmpty(normalized) ? emptyFallback : normalized;
+    }
+
+    internal static string NormalizeShopNameForDisplay
+    (
+        string?              rawShopName,
+        bool                 isJapaneseClient,
+        Func<string, string> localize
+    )
+    {
+        if (string.IsNullOrWhiteSpace(rawShopName))
+            return string.Empty;
+
+        var parts = rawShopName.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0)
+            return string.Empty;
+
+        List<string>? kept = null;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var line = NormalizeShopNameLine(parts[i], isJapaneseClient, localize);
+            if (string.IsNullOrEmpty(line))
+                continue;
+
+            kept ??= new List<string>(parts.Length);
+            if (!kept.Contains(line, StringComparer.Ordinal))
+                kept.Add(line);
+        }
+
+        if (kept is null || kept.Count == 0)
+            return string.Empty;
+
+        return kept.Count == 1 ? kept[0] : string.Join('\n', kept);
+    }
+
+    private static string NormalizeShopNameLine
+    (
+        string               line,
+        bool                 isJapaneseClient,
+        Func<string, string> localize
+    )
+    {
+        if (isJapaneseClient)
+            return line;
+
+        return line switch
+        {
+            "アイテムの購入"                 => string.Empty,
+            "シーズナルイベント報酬の購入"     => localize("ItemSource.ShopName.SeasonalPurchase"),
+            "シーズナルイベント報酬の交換"     => localize("ItemSource.ShopName.SeasonalExchange"),
+            "コメンデーションクリスタルの取引" => localize("ItemSource.ShopName.CommendationCrystal"),
+            _                                => line
+        };
+    }
+
+    /// <summary>
+    ///     清理游戏 EXD 文本中内嵌的私用区图标字符（如任务名前缀的 \uE0BE 图标），避免在常规 ImGui 提示中显示乱码符号。
+    /// </summary>
+    public static string SanitizeGameDisplayText(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        var hasPua = false;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] is >= '\uE000' and <= '\uF8FF')
+            {
+                hasPua = true;
+                break;
+            }
+        }
+
+        if (!hasPua)
+            return raw.Trim();
+
+        var sb = new StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (ch is >= '\uE000' and <= '\uF8FF')
+                continue;
+            sb.Append(ch);
+        }
+
+        return sb.ToString().Trim();
+    }
 
     public static bool IsRepurchaseVendor(ShopNPCInfos vendor) =>
         IsRepurchaseVendor(vendor.ID, vendor.ShopName);

@@ -198,6 +198,9 @@ public static class OmniCraftService
     public static bool TryFindRecipeForItem(uint itemID, out uint recipeID) =>
         OmniCraftGameReader.TryFindRecipeForItem(itemID, out recipeID);
 
+    public static int GetMaxCraftable(uint recipeID) =>
+        OmniCraftGameReader.GetMaxCraftable(recipeID);
+
     public static bool TryEvaluateRecipePreview
     (
         int                   recipeID,

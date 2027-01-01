@@ -494,6 +494,35 @@ internal static unsafe class OmniCraftGameReader
                manager->GetInventoryItemCount(baseItemID, isHq: true);
     }
 
+    public static int CalculateMaxCraftable(RecipeMetadata recipe, out bool requiresHQ)
+    {
+        requiresHQ = false;
+        var maxCraftable = int.MaxValue;
+        for (var i = 0; i < recipe.Ingredients.Length; i++)
+        {
+            var ing = recipe.Ingredients[i];
+            if (ing.ItemID == 0 || ing.Amount <= 0)
+                continue;
+
+            var nq = CountInventoryItem(ing.ItemID, hqOnly: false);
+            var hq = CountInventoryItem(ing.ItemID, hqOnly: true);
+            var total = nq + hq;
+            if (total < ing.Amount)
+                return 0;
+            if (nq < ing.Amount)
+                requiresHQ = true;
+
+            maxCraftable = Math.Min(maxCraftable, total / ing.Amount);
+        }
+
+        return maxCraftable == int.MaxValue ? 0 : maxCraftable;
+    }
+
+    public static int GetMaxCraftable(uint recipeID) =>
+        recipeID != 0 && SirenCraftEngine.Instance.Data.TryGetRecipe((int)recipeID, out var meta)
+            ? CalculateMaxCraftable(meta, out _)
+            : 0;
+
     public static int GetEmptyBagSlots()
     {
         var manager = InventoryManager.Instance();
