@@ -183,9 +183,7 @@ public static class PluginRequirementsTable
 
     internal static readonly Entry Vnavmesh = new("Requirements.Plugin.Vnavmesh", "Requirements.Reason.Vnavmesh", null,
         "https://github.com/AtmoOmen/Navex", [NavexNavigation.INTERNAL_NAME], MatchInternalNameOnly: true);
-    internal static readonly Entry AutoHook = new("Requirements.Plugin.AutoHook", "Requirements.Reason.AutoHook", null,
-        "https://love.puni.sh", ["AutoHook"], MatchInternalNameOnly: true);
-    internal static readonly Entry[] ItemAtlasPlugins = [Vnavmesh, AutoHook];
+    internal static readonly Entry[] ItemAtlasPlugins = [Vnavmesh];
     internal static readonly Entry LazyLoot = new("Requirements.Plugin.LazyLoot", "Requirements.Reason.LazyLoot",
         null, null, [PluginDependencies.LAZY_LOOT_PLUGIN], MatchInternalNameOnly: true);
     private static readonly Entry BossModReborn = new("Requirements.Plugin.BossMod", "Requirements.Reason.BossMod", null,
