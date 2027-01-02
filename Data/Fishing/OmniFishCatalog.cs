@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -45,8 +46,19 @@ public readonly record struct FishPredatorRequirement
     int  RequiredCount
 );
 
+public readonly record struct SpotShoreAnchor
+(
+    Vector3 Position,
+    float   Rotation
+);
+
 public sealed class FishCatalogEntry
 {
+    private int  chainMinGathering;
+    private int  chainMinPerception;
+    private bool chainHasTimeRestriction;
+    private bool chainHasWeatherRestriction;
+
     public uint                          ItemID             { get; init; }
     public uint                          PreferredBaitID    { get; init; }
     public uint[]                        AllBaitIDs         { get; init; } = [];
@@ -57,6 +69,8 @@ public sealed class FishCatalogEntry
     public FishPredatorRequirement[]     Predators          { get; init; } = [];
     public int                           IntuitionLengthSec { get; init; }
     public int                           MinGathering       { get; init; }
+    public int                           MinPerception      { get; init; }
+    public byte                          MainVersion        { get; init; }
     public uint                          FolkloreID         { get; init; }
     public float                         StartHour          { get; init; }
     public float                         EndHour            { get; init; } = 24f;
@@ -67,11 +81,16 @@ public sealed class FishCatalogEntry
     public FishLureType                  LureType           { get; init; }
     public byte                          LureStack          { get; init; }
     public bool                          IsCollectable      { get; init; }
+    public bool                          IsBitingSelf       { get; init; }
     public float                         BiteWhiskerMinSec  { get; init; }
     public float                         BiteMedianSec      { get; init; }
     public float                         BiteWhiskerMaxSec  { get; init; }
     public float                         BiteMaxSec         { get; init; }
     public Dictionary<uint, uint[]>?     SpotCatchPaths     { get; init; }
+
+    public int EffectiveMinGathering => Math.Max(MinGathering, chainMinGathering);
+
+    public int EffectiveMinPerception => Math.Max(MinPerception, chainMinPerception);
 
     public bool HasBiteTimer => BiteMedianSec > 0f && BiteMaxSec > 0f;
 
@@ -86,6 +105,24 @@ public sealed class FishCatalogEntry
     public bool HasWeatherRestriction => WeatherIDs.Length > 0 || PreviousWeatherIDs.Length > 0;
 
     public bool HasWindowRestriction => HasTimeRestriction || HasWeatherRestriction;
+
+    public bool HasEffectiveTimeRestriction => HasTimeRestriction || chainHasTimeRestriction;
+
+    public bool HasEffectiveWeatherRestriction => HasWeatherRestriction || chainHasWeatherRestriction;
+
+    public bool HasEffectiveWindowRestriction => HasEffectiveTimeRestriction || HasEffectiveWeatherRestriction;
+
+    public bool CanBypassTimeWithFishEyes =>
+        HasTimeRestriction &&
+        (Tier == FishTier.Normal || (Tier == FishTier.BigFish && MainVersion is > 0 and <= 5));
+
+    internal void ApplyChainRequirements(int minGathering, int minPerception, bool hasTime, bool hasWeather)
+    {
+        chainMinGathering          = minGathering;
+        chainMinPerception         = minPerception;
+        chainHasTimeRestriction    = hasTime;
+        chainHasWeatherRestriction = hasWeather;
+    }
 
     public uint GetPreferredBaitForSpot(uint spotID)
     {
@@ -133,15 +170,17 @@ public sealed class FishCatalogEntry
 
 public readonly record struct SpotCompetitionInfo
 (
-    int   TotalFishOnBait,
-    int   SameTugCompetitors,
-    bool  TargetTugIsUnique,
-    float EarliestCompetitorMinSec,
-    float LatestCompetitorMaxSec,
-    bool  HasEmpiricalRates       = false,
-    float TargetBiteRate          = 0f,
-    float MaxCompetitorBiteRate   = 0f,
-    uint  BestSurfaceSlapFishID   = 0
+    int     TotalFishOnBait,
+    int     SameTugCompetitors,
+    bool    TargetTugIsUnique,
+    float   EarliestCompetitorMinSec,
+    float   LatestCompetitorMaxSec,
+    bool    HasEmpiricalRates        = false,
+    float   TargetBiteRate           = 0f,
+    float   MaxCompetitorBiteRate    = 0f,
+    uint    BestSurfaceSlapFishID    = 0,
+    FishTug BestSurfaceSlapFishTug   = FishTug.Unknown,
+    float   OppositeHooksetBiteRate  = 0f
 );
 
 /// <summary>
@@ -160,11 +199,17 @@ public static class OmniFishCatalog
 
     public static int EmpiricalRatePairCount => Catalog.Value.RatePairCount;
 
+    public static int AnchoredSpotCount => Catalog.Value.Spots.Count;
+
     public static bool TryGet(uint fishItemID, out FishCatalogEntry entry) =>
         Catalog.Value.Fish.TryGetValue(fishItemID, out entry!);
 
+    public static bool TryGetSpotShoreAnchors(uint spotID, out SpotShoreAnchor[] anchors) =>
+        Catalog.Value.Spots.TryGetValue(spotID, out anchors!);
+
     /// <summary>
-    ///     使用 <see cref="EorzeaWeatherCalculator" /> 评估目标鱼在指定钓场与时刻的窗口开放状态（时段/天气/前置天气）。
+    ///     使用 <see cref="EorzeaWeatherCalculator" /> 评估目标鱼在指定钓场与时刻的综合有效窗口
+    ///     （同时校验本体、以小钓大前置链与直感前置鱼的天气/时段可达性）。
     /// </summary>
     public static FishingWindowStatus EvaluateWindow
     (
@@ -174,8 +219,8 @@ public static class OmniFishCatalog
         int  maxLookaheadPeriods = 96
     )
     {
-        if (!TryGet(fishItemID, out var entry) || !entry.HasWindowRestriction)
-            return new FishingWindowStatus(true, true, 0, 4200, spotID);
+        if (!TryGet(fishItemID, out var entry) || !entry.HasEffectiveWindowRestriction)
+            return new FishingWindowStatus(true, true, 0, EorzeaWeatherCalculator.EORZEA_DAY_REAL_SECONDS, spotID);
 
         var resolvedSpotID = spotID != 0 ? spotID : ResolveSpotForFish(fishItemID, 0, out _, out _);
         return EvaluateWindow(entry, resolvedSpotID, nowUnixSeconds, maxLookaheadPeriods);
@@ -186,22 +231,259 @@ public static class OmniFishCatalog
         FishCatalogEntry entry,
         uint             spotID,
         long             nowUnixSeconds,
-        int              maxLookaheadPeriods = 96
+        int              maxLookaheadPeriods = 96,
+        bool             hasActiveIntuition  = false,
+        uint             territoryIDOverride = 0
     )
     {
-        if (!entry.HasWindowRestriction)
-            return new FishingWindowStatus(true, true, 0, 4200, spotID);
+        if (!entry.HasEffectiveWindowRestriction)
+            return new FishingWindowStatus(true, true, 0, EorzeaWeatherCalculator.EORZEA_DAY_REAL_SECONDS, spotID);
 
-        uint[] spotIDs = spotID != 0 ? [spotID] : [];
-        var condition = new FishingWindowCondition(
-            entry.ItemID,
-            spotIDs,
-            entry.StartHour,
-            entry.EndHour,
-            entry.WeatherIDs,
-            entry.PreviousWeatherIDs,
-            entry.FolkloreID);
-        return EorzeaWeatherCalculator.EvaluateFishingWindow(condition, nowUnixSeconds, maxLookaheadPeriods);
+        var hasRestrictedMooch = HasRestrictedMoochStep(entry, spotID);
+        if (hasActiveIntuition && !entry.HasWindowRestriction && !hasRestrictedMooch)
+            return new FishingWindowStatus(true, true, 0, EorzeaWeatherCalculator.EORZEA_DAY_REAL_SECONDS, spotID);
+
+        var territoryID = territoryIDOverride != 0
+            ? territoryIDOverride
+            : EorzeaWeatherCalculator.ResolveSpotTerritoryID(spotID);
+
+        if (entry.HasEffectiveWeatherRestriction && territoryID == 0)
+            return new FishingWindowStatus(false, false, 0, 0, spotID);
+
+        var currentPeriodStart = (nowUnixSeconds / EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS) *
+                                 EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS;
+
+        for (var periodOffset = 0; periodOffset <= maxLookaheadPeriods; periodOffset++)
+        {
+            var periodStart = currentPeriodStart + periodOffset * EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS;
+            if (!TryGetDirectAndMoochWindowInPeriod(entry, spotID, territoryID, periodStart, nowUnixSeconds, out var winStart, out var winEnd))
+                continue;
+
+            if (entry.RequiresPredators && !hasActiveIntuition)
+            {
+                var targetHasOwnWindow = entry.HasWindowRestriction || hasRestrictedMooch;
+                var canUseFishEyesForMultiPredator = entry.Predators.Length > 1 && (entry.MainVersion >= 4 || entry.FolkloreID != 0);
+                var allPredatorsFeasible = true;
+
+                for (var pIdx = 0; pIdx < entry.Predators.Length; pIdx++)
+                {
+                    var predID = entry.Predators[pIdx].FishItemID;
+                    if (!TryGet(predID, out var pred) || !pred.HasEffectiveWindowRestriction)
+                        continue;
+
+                    if (!targetHasOwnWindow)
+                    {
+                        if (!TryGetDirectAndMoochWindowInPeriod(
+                                pred,
+                                spotID,
+                                territoryID,
+                                periodStart,
+                                nowUnixSeconds,
+                                out var pStart,
+                                out var pEnd,
+                                ignoreTimeRestriction: canUseFishEyesForMultiPredator && !pred.HasWeatherRestriction))
+                        {
+                            allPredatorsFeasible = false;
+                            break;
+                        }
+
+                        var extendedEnd = Math.Min(winEnd, pEnd + Math.Max(0, entry.IntuitionLengthSec));
+                        winStart = Math.Max(winStart, pStart);
+                        winEnd   = Math.Min(winEnd, Math.Max(pEnd, extendedEnd));
+                        if (winEnd <= winStart || winEnd <= nowUnixSeconds)
+                        {
+                            allPredatorsFeasible = false;
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    var carryoverSec = Math.Max(
+                        (long)entry.IntuitionLengthSec,
+                        pred.IsCollectable ? EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS : 0L);
+
+                    var prevPeriodStart = periodStart - EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS;
+                    var hasPrevCarryover =
+                        TryGetDirectAndMoochWindowInPeriod(pred, spotID, territoryID, prevPeriodStart, nowUnixSeconds, out var prevPStart, out var prevPEnd) &&
+                        prevPStart < winEnd &&
+                        prevPEnd + carryoverSec > winStart;
+
+                    var hasCurOverlap =
+                        TryGetDirectAndMoochWindowInPeriod(pred, spotID, territoryID, periodStart, nowUnixSeconds, out var curPStart, out var curPEnd) &&
+                        curPStart < winEnd &&
+                        curPEnd + carryoverSec > winStart;
+
+                    if (!hasPrevCarryover && !hasCurOverlap)
+                    {
+                        allPredatorsFeasible = false;
+                        break;
+                    }
+
+                    if (!hasPrevCarryover && hasCurOverlap)
+                    {
+                        winStart = Math.Max(winStart, curPStart);
+                        winEnd   = Math.Min(winEnd, curPEnd + Math.Max(60L, entry.IntuitionLengthSec));
+                        if (winEnd <= winStart || winEnd <= nowUnixSeconds)
+                        {
+                            allPredatorsFeasible = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (!allPredatorsFeasible)
+                    continue;
+            }
+
+            if (winEnd <= nowUnixSeconds)
+                continue;
+
+            if (winStart <= nowUnixSeconds)
+                return new FishingWindowStatus(true, true, 0, winEnd - nowUnixSeconds, spotID);
+
+            return new FishingWindowStatus(true, false, winStart - nowUnixSeconds, winEnd - winStart, spotID);
+        }
+
+        return new FishingWindowStatus(false, false, 0, 0, spotID);
+    }
+
+    /// <summary>
+    ///     判断单条鱼（及其以小钓大链）在当前时刻是否可直接钓获；<paramref name="hasFishEyes" /> 为 true 时忽略可被鱼眼绕过的时间条件。
+    /// </summary>
+    public static bool IsFishWindowOpenNow
+    (
+        FishCatalogEntry fish,
+        uint             spotID,
+        long             nowUnixSeconds,
+        bool             hasFishEyes         = false,
+        uint             territoryIDOverride = 0
+    )
+    {
+        if (!fish.HasWindowRestriction && !HasRestrictedMoochStep(fish, spotID))
+            return true;
+
+        var territoryID = territoryIDOverride != 0
+            ? territoryIDOverride
+            : EorzeaWeatherCalculator.ResolveSpotTerritoryID(spotID);
+
+        var periodStart = (nowUnixSeconds / EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS) *
+                          EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS;
+
+        return TryGetDirectAndMoochWindowInPeriod(
+                   fish,
+                   spotID,
+                   territoryID,
+                   periodStart,
+                   nowUnixSeconds,
+                   out var winStart,
+                   out var winEnd,
+                   ignoreTimeRestriction: hasFishEyes) &&
+               winStart <= nowUnixSeconds &&
+               winEnd > nowUnixSeconds;
+    }
+
+    public static bool IsSingleStepWindowOpenNow
+    (
+        FishCatalogEntry stepFish,
+        uint             spotID,
+        long             nowUnixSeconds,
+        bool             hasFishEyes         = false,
+        uint             territoryIDOverride = 0
+    )
+    {
+        if (!stepFish.HasWindowRestriction)
+            return true;
+
+        var territoryID = territoryIDOverride != 0
+            ? territoryIDOverride
+            : EorzeaWeatherCalculator.ResolveSpotTerritoryID(spotID);
+
+        var periodStart = (nowUnixSeconds / EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS) *
+                          EorzeaWeatherCalculator.EORZEA_PERIOD_REAL_SECONDS;
+
+        return EorzeaWeatherCalculator.TryGetMatchingWindowInPeriod(
+                   territoryID,
+                   periodStart,
+                   stepFish.StartHour,
+                   stepFish.EndHour,
+                   stepFish.WeatherIDs,
+                   stepFish.PreviousWeatherIDs,
+                   nowUnixSeconds,
+                   out var winStart,
+                   out var winEnd,
+                   ignoreTimeRestriction: hasFishEyes && stepFish.CanBypassTimeWithFishEyes) &&
+               winStart <= nowUnixSeconds &&
+               winEnd > nowUnixSeconds;
+    }
+
+    private static bool HasRestrictedMoochStep(FishCatalogEntry entry, uint spotID)
+    {
+        var chain = entry.GetMoochChainForSpot(spotID);
+        for (var i = 0; i < chain.Length; i++)
+        {
+            if (TryGet(chain[i], out var mooch) && mooch.HasWindowRestriction)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetDirectAndMoochWindowInPeriod
+    (
+        FishCatalogEntry fish,
+        uint             spotID,
+        uint             territoryID,
+        long             periodStart,
+        long             minEndUnixSeconds,
+        out long         winStart,
+        out long         winEnd,
+        bool             ignoreTimeRestriction = false
+    )
+    {
+        if (!EorzeaWeatherCalculator.TryGetMatchingWindowInPeriod(
+                territoryID,
+                periodStart,
+                fish.StartHour,
+                fish.EndHour,
+                fish.WeatherIDs,
+                fish.PreviousWeatherIDs,
+                minEndUnixSeconds,
+                out winStart,
+                out winEnd,
+                ignoreTimeRestriction: ignoreTimeRestriction && fish.CanBypassTimeWithFishEyes))
+        {
+            return false;
+        }
+
+        var moochChain = fish.GetMoochChainForSpot(spotID);
+        for (var i = 0; i < moochChain.Length; i++)
+        {
+            if (!TryGet(moochChain[i], out var mooch) || !mooch.HasWindowRestriction)
+                continue;
+
+            if (!EorzeaWeatherCalculator.TryGetMatchingWindowInPeriod(
+                    territoryID,
+                    periodStart,
+                    mooch.StartHour,
+                    mooch.EndHour,
+                    mooch.WeatherIDs,
+                    mooch.PreviousWeatherIDs,
+                    minEndUnixSeconds,
+                    out var mStart,
+                    out var mEnd,
+                    ignoreTimeRestriction: ignoreTimeRestriction && mooch.CanBypassTimeWithFishEyes))
+            {
+                return false;
+            }
+
+            winStart = Math.Max(winStart, mStart);
+            winEnd   = Math.Min(winEnd, mEnd);
+            if (winEnd <= winStart || winEnd <= minEndUnixSeconds)
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -348,9 +630,18 @@ public static class OmniFishCatalog
     }
 
     /// <summary>
-    ///     分析同一钓场在使用指定鱼饵时与目标鱼的竞争池及实测咬钩权重，用于求解器计算拍击水面、撒饵与双/三提的期望产率。
+    ///     分析同一钓场在使用指定鱼饵（或以小钓大饵鱼）时与目标鱼的竞争池及实测咬钩权重，
+    ///     自动过滤未触发直感或当前未开窗的竞争鱼，并避开以小钓大垫刀鱼作为拍击目标。
     /// </summary>
-    public static SpotCompetitionInfo AnalyzeSpotCompetition(uint spotID, uint targetFishID, uint baitID)
+    public static SpotCompetitionInfo AnalyzeSpotCompetition
+    (
+        uint spotID,
+        uint targetFishID,
+        uint baitID,
+        bool hasFishersIntuition = false,
+        long nowUnixSeconds      = 0,
+        uint territoryIDOverride = 0
+    )
     {
         if (spotID == 0 || baitID == 0 || !TryGet(targetFishID, out var target))
             return new SpotCompetitionInfo(0, 0, false, 0f, 0f);
@@ -366,11 +657,16 @@ public static class OmniFishCatalog
         var latestCompMax = 0f;
         var targetRate = 0f;
         var maxCompRate = 0f;
+        var oppositeHooksetRate = 0f;
         uint bestSlapID = 0;
+        var bestSlapTug = FishTug.Unknown;
         var hasRates = empiricalByFish is { Count: > 0 };
 
         if (hasRates && empiricalByFish!.TryGetValue(targetFishID, out var targetPermille))
             targetRate = targetPermille / 1000f;
+
+        var moochChainSpan = target.GetMoochChainForSpot(spotID);
+        var moochChainIDs = moochChainSpan.Length > 0 ? moochChainSpan.ToArray() : [];
 
         var seenFish = new HashSet<uint>();
         void VisitFish(uint otherID)
@@ -378,20 +674,53 @@ public static class OmniFishCatalog
             if (otherID == 0 || !seenFish.Add(otherID))
                 return;
 
-            var inRates = hasRates && empiricalByFish!.TryGetValue(otherID, out var otherPermille);
+            var inRates = hasRates && empiricalByFish!.TryGetValue(otherID, out _);
             var hasEntry = TryGet(otherID, out var other);
-            if (!inRates && (!hasEntry || !other.AcceptsBait(baitID, spotID)))
-                return;
+            if (otherID != targetFishID && hasEntry)
+            {
+                if (other.RequiresPredators && !hasFishersIntuition)
+                    return;
+
+                if (nowUnixSeconds > 0 &&
+                    other.HasEffectiveWindowRestriction &&
+                    !IsFishWindowOpenNow(other, spotID, nowUnixSeconds, hasFishEyes: false, territoryIDOverride))
+                    return;
+            }
+
+            if (!inRates)
+            {
+                if (!hasEntry)
+                    return;
+
+                var accepts = other.AcceptsBait(baitID, spotID);
+                if (!accepts)
+                {
+                    var otherChain = other.GetMoochChainForSpot(spotID);
+                    accepts = otherChain.Length > 0 && otherChain[^1] == baitID;
+                }
+
+                if (!accepts)
+                    return;
+            }
 
             totalOnBait++;
             if (otherID == targetFishID)
                 return;
 
             var otherRate = hasRates && empiricalByFish!.TryGetValue(otherID, out var p) ? p / 1000f : 0f;
-            if (otherRate > maxCompRate)
+            if (Array.IndexOf(moochChainIDs, otherID) < 0 && otherRate > maxCompRate)
             {
                 maxCompRate = otherRate;
                 bestSlapID  = otherID;
+                bestSlapTug = hasEntry ? other.Tug : FishTug.Unknown;
+            }
+
+            if (hasEntry &&
+                target.Hookset != FishHookset.Normal &&
+                other.Hookset != FishHookset.Normal &&
+                other.Hookset != target.Hookset)
+            {
+                oppositeHooksetRate += otherRate;
             }
 
             if (hasEntry && target.Tug != FishTug.Unknown && other.Tug == target.Tug)
@@ -432,7 +761,9 @@ public static class OmniFishCatalog
             HasEmpiricalRates: hasRates,
             TargetBiteRate: targetRate,
             MaxCompetitorBiteRate: maxCompRate,
-            BestSurfaceSlapFishID: bestSlapID);
+            BestSurfaceSlapFishID: bestSlapID,
+            BestSurfaceSlapFishTug: bestSlapTug,
+            OppositeHooksetBiteRate: Math.Clamp(oppositeHooksetRate, 0f, 1f));
     }
 
     public static bool IsSpotVersatileCompatible(uint spotID)
@@ -450,17 +781,19 @@ public static class OmniFishCatalog
             return 24f;
 
         var scale = mapSizeFactor > 0 ? mapSizeFactor / 100f : 1f;
-        return Math.Clamp((rawRadius * 0.5f) / scale, 16f, 280f);
+        // FishingSpot.Radius 按地图比例折算世界有效半径，兼顾小池塘与 400m+ 大湖（如洛克湖）
+        return Math.Clamp((rawRadius / 5f) / scale, 20f, 560f);
     }
 
     public static uint ResolveSpotForFish(uint fishItemID, uint preferredTerritoryID, out float spotRadius, out uint territoryID)
     {
         spotRadius  = 24f;
         territoryID = preferredTerritoryID;
-        uint spotID = 0;
-        ushort radiusRaw = 0;
-        ushort mapSizeFactor = 100;
-        var spotIsHousing = true;
+        uint bestSpotID = 0;
+        ushort bestRadiusRaw = 0;
+        ushort bestMapSizeFactor = 100;
+        var bestScore = int.MinValue;
+        TryGet(fishItemID, out var entry);
 
         foreach (var spot in LuminaGetter.Get<FishingSpot>())
         {
@@ -481,34 +814,77 @@ public static class OmniFishCatalog
                 continue;
 
             var isHousing = spot.TerritoryType.ValueNullable is { } terr && terr.TerritoryIntendedUse.RowId == 13;
-            var matchesTerritory = preferredTerritoryID != 0 && spot.TerritoryType.RowId == preferredTerritoryID;
-            if (spotID == 0 || matchesTerritory || (spotIsHousing && !isHousing))
+            var score = isHousing ? -20_000 : 0;
+
+            if (preferredTerritoryID != 0 && spot.TerritoryType.RowId == preferredTerritoryID)
+                score += 50_000;
+
+            if (Catalog.Value.Spots.ContainsKey(spot.RowId))
+                score += 1_500;
+
+            if (entry?.SpotCatchPaths is not null && entry.SpotCatchPaths.ContainsKey(spot.RowId))
+                score += 800;
+
+            var bestPermille = GetBestSpotPermilleForFish(spot.RowId, fishItemID, entry);
+            score += bestPermille;
+
+            // 偏好等级要求较低且行号靠前的常规岸边钓场；渡轮孤岛钓场（#107/#108）若有陆路替代钓场则自动退居次选。
+            if (spot.RowId is 107 or 108)
+                score -= 900;
+
+            score -= spot.GatheringLevel * 2;
+
+            if (bestSpotID == 0 || score > bestScore)
             {
-                spotID        = spot.RowId;
-                radiusRaw     = spot.Radius;
-                territoryID   = spot.TerritoryType.RowId;
-                mapSizeFactor = spot.TerritoryType.ValueNullable?.Map.ValueNullable?.SizeFactor ?? 100;
-                spotIsHousing = isHousing;
-                if (matchesTerritory || (preferredTerritoryID == 0 && !isHousing))
-                    break;
+                bestScore         = score;
+                bestSpotID        = spot.RowId;
+                bestRadiusRaw     = spot.Radius;
+                territoryID       = spot.TerritoryType.RowId;
+                bestMapSizeFactor = spot.TerritoryType.ValueNullable?.Map.ValueNullable?.SizeFactor ?? 100;
             }
         }
 
-        if (radiusRaw > 0)
-            spotRadius = ComputeSpotWorldRadius(radiusRaw, mapSizeFactor);
+        if (bestRadiusRaw > 0)
+            spotRadius = ComputeSpotWorldRadius(bestRadiusRaw, bestMapSizeFactor);
 
-        return spotID;
+        return bestSpotID;
+    }
+
+    private static int GetBestSpotPermilleForFish(uint spotID, uint fishItemID, FishCatalogEntry? entry)
+    {
+        if (!Catalog.Value.Rates.TryGetValue(spotID, out var byBait))
+            return 0;
+
+        var targetCheckID = fishItemID;
+        if (entry is not null)
+        {
+            var chain = entry.GetMoochChainForSpot(spotID);
+            if (chain.Length > 0)
+                targetCheckID = chain[^1];
+        }
+
+        var best = 0;
+        foreach (var (_, byFish) in byBait)
+        {
+            if (byFish.TryGetValue(fishItemID, out var direct) && direct > best)
+                best = direct;
+            else if (targetCheckID != fishItemID && byFish.TryGetValue(targetCheckID, out var viaMooch) && viaMooch / 2 > best)
+                best = viaMooch / 2;
+        }
+
+        return best;
     }
 
     private static LoadedCatalog LoadCatalog()
     {
         var fish = new Dictionary<uint, FishCatalogEntry>(2048);
         var rates = new Dictionary<uint, Dictionary<uint, Dictionary<uint, ushort>>>(320);
+        var spots = new Dictionary<uint, SpotShoreAnchor[]>(460);
         var ratePairs = 0;
 
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(RESOURCE_NAME);
         if (stream is null)
-            return new LoadedCatalog(fish, rates, 0);
+            return new LoadedCatalog(fish, rates, spots, 0);
 
         using var gzip = new GZipStream(stream, CompressionMode.Decompress);
         var doc = JsonSerializer.Deserialize<FishCatalogDocument>(gzip);
@@ -559,6 +935,8 @@ public static class OmniFishCatalog
                     Predators          = predators,
                     IntuitionLengthSec = row.IntuitionLength,
                     MinGathering       = row.MinGathering,
+                    MinPerception      = row.MinPerception,
+                    MainVersion        = row.MainVersion,
                     FolkloreID         = row.FolkloreID,
                     StartHour          = row.StartHour ?? 0f,
                     EndHour            = row.EndHour ?? 24f,
@@ -569,12 +947,48 @@ public static class OmniFishCatalog
                     LureType           = (FishLureType)row.LureType,
                     LureStack          = row.LureStack,
                     IsCollectable      = row.Collectable == 1,
+                    IsBitingSelf       = row.BitingSelf == 1,
                     BiteWhiskerMinSec  = row.BiteTimers is { Length: >= 1 } ? row.BiteTimers[0] : 0f,
                     BiteMedianSec      = row.BiteTimers is { Length: >= 2 } ? row.BiteTimers[1] : 0f,
                     BiteWhiskerMaxSec  = row.BiteTimers is { Length: >= 3 } ? row.BiteTimers[2] : 0f,
                     BiteMaxSec         = row.BiteTimers is { Length: >= 4 } ? row.BiteTimers[3] : 0f,
                     SpotCatchPaths     = spotOverrides
                 };
+            }
+
+            foreach (var entry in fish.Values)
+            {
+                var maxGa = entry.MinGathering;
+                var maxPe = entry.MinPerception;
+                var hasTime = entry.HasTimeRestriction;
+                var hasWeather = entry.HasWeatherRestriction;
+
+                void AccumulateSubFish(uint subID)
+                {
+                    if (!fish.TryGetValue(subID, out var sub))
+                        return;
+                    if (sub.MinGathering > maxGa) maxGa = sub.MinGathering;
+                    if (sub.MinPerception > maxPe) maxPe = sub.MinPerception;
+                    hasTime    |= sub.HasTimeRestriction;
+                    hasWeather |= sub.HasWeatherRestriction;
+                    for (var m = 0; m < sub.MoochChain.Length; m++)
+                    {
+                        if (!fish.TryGetValue(sub.MoochChain[m], out var mEntry))
+                            continue;
+                        if (mEntry.MinGathering > maxGa) maxGa = mEntry.MinGathering;
+                        if (mEntry.MinPerception > maxPe) maxPe = mEntry.MinPerception;
+                        hasTime    |= mEntry.HasTimeRestriction;
+                        hasWeather |= mEntry.HasWeatherRestriction;
+                    }
+                }
+
+                for (var i = 0; i < entry.MoochChain.Length; i++)
+                    AccumulateSubFish(entry.MoochChain[i]);
+
+                for (var i = 0; i < entry.Predators.Length; i++)
+                    AccumulateSubFish(entry.Predators[i].FishItemID);
+
+                entry.ApplyChainRequirements(maxGa, maxPe, hasTime, hasWeather);
             }
         }
 
@@ -610,14 +1024,39 @@ public static class OmniFishCatalog
             }
         }
 
-        return new LoadedCatalog(fish, rates, ratePairs);
+        if (doc?.Spots is { Count: > 0 })
+        {
+            foreach (var (spotKey, rawPts) in doc.Spots)
+            {
+                if (!uint.TryParse(spotKey, out var spotID) || spotID == 0 || rawPts is not { Length: > 0 })
+                    continue;
+
+                var list = new List<SpotShoreAnchor>(rawPts.Length);
+                for (var i = 0; i < rawPts.Length; i++)
+                {
+                    var pt = rawPts[i];
+                    if (pt is not { Length: >= 3 })
+                        continue;
+                    if (!float.IsFinite(pt[0]) || !float.IsFinite(pt[1]) || !float.IsFinite(pt[2]))
+                        continue;
+                    var rot = pt.Length >= 4 && float.IsFinite(pt[3]) ? pt[3] : 0f;
+                    list.Add(new SpotShoreAnchor(new Vector3(pt[0], pt[1], pt[2]), rot));
+                }
+
+                if (list.Count > 0)
+                    spots[spotID] = list.ToArray();
+            }
+        }
+
+        return new LoadedCatalog(fish, rates, spots, ratePairs);
     }
 
     private sealed record LoadedCatalog
     (
-        Dictionary<uint, FishCatalogEntry>                                  Fish,
-        Dictionary<uint, Dictionary<uint, Dictionary<uint, ushort>>>        Rates,
-        int                                                                 RatePairCount
+        Dictionary<uint, FishCatalogEntry>                           Fish,
+        Dictionary<uint, Dictionary<uint, Dictionary<uint, ushort>>> Rates,
+        Dictionary<uint, SpotShoreAnchor[]>                          Spots,
+        int                                                          RatePairCount
     );
 
     private sealed class FishCatalogDocument
@@ -627,6 +1066,9 @@ public static class OmniFishCatalog
 
         [JsonPropertyName("rates")]
         public Dictionary<string, Dictionary<string, Dictionary<string, int>>>? Rates { get; set; }
+
+        [JsonPropertyName("spots")]
+        public Dictionary<string, float[][]>? Spots { get; set; }
     }
 
     private sealed class FishCatalogRow
@@ -661,6 +1103,12 @@ public static class OmniFishCatalog
         [JsonPropertyName("ga")]
         public int MinGathering { get; set; }
 
+        [JsonPropertyName("pe")]
+        public int MinPerception { get; set; }
+
+        [JsonPropertyName("mv")]
+        public byte MainVersion { get; set; }
+
         [JsonPropertyName("fl")]
         public uint FolkloreID { get; set; }
 
@@ -690,6 +1138,9 @@ public static class OmniFishCatalog
 
         [JsonPropertyName("col")]
         public byte Collectable { get; set; }
+
+        [JsonPropertyName("bs")]
+        public byte BitingSelf { get; set; }
 
         [JsonPropertyName("bt")]
         public float[]? BiteTimers { get; set; }

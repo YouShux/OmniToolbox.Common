@@ -218,12 +218,6 @@ public static class OmniCommandCatalog
             "zadnor" => isTraditional ? "扎杜諾爾高原" : "扎杜诺尔高原",
             _ => argument
         },
-        "switchvnav" => argument.ToLowerInvariant() switch
-        {
-            "original" => "原版",
-            "[navex|original]" => "[navex|原版]",
-            _ => argument
-        },
         _ => argument
     };
 
@@ -368,7 +362,6 @@ public static class OmniCommandCatalog
         new("bluemageset", "青魔技能预设", "<方案名>", "应用指定青魔技能预设", "BetterNotebooks", OmniCommandArguments.Required),
         new("retainerbell", "一键交互雇员铃", "", "交互雇员铃", "AutoRetainer", OmniCommandArguments.None),
         new("retainercollect", "收取雇员", "", "静默收取并派遣到期雇员", "AutoRetainer", OmniCommandArguments.None),
-        new("switchvnav", "自动切换寻路插件", "[navex|original]", "一键在原版 vnavmesh 与 Navex 之间切换，可附加 navex 或 original 指定目标版本", "AutoSwitchVnavmesh", OmniCommandArguments.Optional),
         new("itematlasplanner", "工坊", "", "打开工坊清单窗口", "AutoWorkshop", OmniCommandArguments.None),
         new("iteminfo", "物品信息", "[物品ID|名称]", "打开物品信息窗口，可指定物品 ID 或名称", "ItemAtlas", OmniCommandArguments.Optional),
         new("sendagentevent", "代理事件", "<AgentID> <事件类型> [参数...]", "发送指定 Agent 事件", null, OmniCommandArguments.Required)

@@ -23,8 +23,8 @@
     },
     "fishCatalog": {
       "path": "OmniToolbox.Common/Data/Fishing/FishCatalog.json.gz",
-      "source": "https://fish.ffmomola.com/ + https://github.com/InitialDet/AutoHook",
-      "version": "BSD-3-Clause (AutoHook fish_list/bitetimers) + ffmomola normalFish/fishBaitAndMooch; update via tools/game-data/update-fish-catalog.mjs"
+      "source": "https://fish.ffmomola.com/ + https://github.com/InitialDet/AutoHook + https://github.com/FFXIV-CombatReborn/GatherBuddyReborn/blob/d9935e8b1c25795db34651e86727c48c34cae286/GatherBuddy/CustomInfo/fish_records.json",
+      "version": "schema 3; BSD-3-Clause (AutoHook fish_list/bitetimers) + Apache-2.0 (GatherBuddyReborn fish_records.json @ d9935e8b1c25795db34651e86727c48c34cae286) + ffmomola normalFish/fishBaitAndMooch; update via tools/game-data/update-fish-catalog.mjs"
     }
   },
   "resources": [

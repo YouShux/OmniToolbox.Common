@@ -34,9 +34,9 @@ public readonly record struct FishingWindowStatus
 
 public static class EorzeaWeatherCalculator
 {
-    private const long EORZEA_HOUR_REAL_SECONDS   = 175;
-    private const long EORZEA_PERIOD_REAL_SECONDS = 1400; // 8 Eorzea hours
-    private const long EORZEA_DAY_REAL_SECONDS    = 4200; // 24 Eorzea hours
+    public const long EORZEA_HOUR_REAL_SECONDS   = 175;
+    public const long EORZEA_PERIOD_REAL_SECONDS = 1400; // 8 Eorzea hours
+    public const long EORZEA_DAY_REAL_SECONDS    = 4200; // 24 Eorzea hours
 
     private static readonly ConcurrentDictionary<uint, (byte Rate, uint WeatherID)[]> WeatherRatesByTerritory = new();
     private static readonly ConcurrentDictionary<uint, uint> SpotTerritoryBySpotID = new();
@@ -83,6 +83,49 @@ public static class EorzeaWeatherCalculator
         return table[^1].WeatherID;
     }
 
+    public static uint ResolveSpotTerritoryID(uint spotID) =>
+        spotID != 0 ? SpotTerritoryBySpotID.GetOrAdd(spotID, ResolveSpotTerritory) : 0u;
+
+    public static bool TryGetMatchingWindowInPeriod
+    (
+        uint               territoryID,
+        long               periodStart,
+        float              startHour,
+        float              endHour,
+        ReadOnlySpan<uint> weatherIDs,
+        ReadOnlySpan<uint> previousWeatherIDs,
+        long               minEndUnixSeconds,
+        out long           winStart,
+        out long           winEnd,
+        bool               ignoreTimeRestriction = false
+    )
+    {
+        winStart = 0;
+        winEnd   = 0;
+        var periodEnd = periodStart + EORZEA_PERIOD_REAL_SECONDS;
+
+        if (weatherIDs.Length > 0)
+        {
+            if (territoryID == 0 || !Contains(weatherIDs, GetWeatherID(territoryID, periodStart)))
+                return false;
+        }
+
+        if (previousWeatherIDs.Length > 0)
+        {
+            if (territoryID == 0 || !Contains(previousWeatherIDs, GetWeatherID(territoryID, periodStart - EORZEA_PERIOD_REAL_SECONDS)))
+                return false;
+        }
+
+        if (ignoreTimeRestriction || (startHour <= 0f && endHour >= 24f))
+        {
+            winStart = periodStart;
+            winEnd   = periodEnd;
+            return winEnd > minEndUnixSeconds;
+        }
+
+        return TryIntersectPeriodWithEorzeaHours(periodStart, periodEnd, startHour, endHour, minEndUnixSeconds, out winStart, out winEnd);
+    }
+
     public static FishingWindowStatus EvaluateFishingWindow
     (
         FishingWindowCondition condition,
@@ -114,29 +157,16 @@ public static class EorzeaWeatherCalculator
         for (var periodOffset = 0; periodOffset <= maxLookaheadPeriods; periodOffset++)
         {
             var periodStart = currentPeriodStart + periodOffset * EORZEA_PERIOD_REAL_SECONDS;
-            var periodEnd = periodStart + EORZEA_PERIOD_REAL_SECONDS;
-
-            if (condition.HasWeatherRestriction)
-            {
-                if (condition.WeatherIDs.Length > 0)
-                {
-                    var weather = GetWeatherID(territoryID, periodStart);
-                    if (!Contains(condition.WeatherIDs, weather))
-                        continue;
-                }
-
-                if (condition.PreviousWeatherIDs.Length > 0)
-                {
-                    var prevWeather = GetWeatherID(territoryID, periodStart - EORZEA_PERIOD_REAL_SECONDS);
-                    if (!Contains(condition.PreviousWeatherIDs, prevWeather))
-                        continue;
-                }
-            }
-
-            if (!TryIntersectPeriodWithEorzeaHours(periodStart, periodEnd, condition.StartHour, condition.EndHour, out var winStart, out var winEnd))
-                continue;
-
-            if (winEnd <= nowUnixSeconds)
+            if (!TryGetMatchingWindowInPeriod(
+                    territoryID,
+                    periodStart,
+                    condition.StartHour,
+                    condition.EndHour,
+                    condition.WeatherIDs,
+                    condition.PreviousWeatherIDs,
+                    nowUnixSeconds,
+                    out var winStart,
+                    out var winEnd))
                 continue;
 
             if (winStart <= nowUnixSeconds)
@@ -247,14 +277,15 @@ public static class EorzeaWeatherCalculator
         long     periodEnd,
         float    startHour,
         float    endHour,
+        long     minEndUnixSeconds,
         out long winStart,
         out long winEnd
     )
     {
         winStart = periodStart;
-        winEnd = periodEnd;
+        winEnd   = periodEnd;
         if (startHour <= 0f && endHour >= 24f)
-            return true;
+            return winEnd > minEndUnixSeconds;
 
         var dayStart = (periodStart / EORZEA_DAY_REAL_SECONDS) * EORZEA_DAY_REAL_SECONDS;
         if (startHour < endHour)
@@ -262,33 +293,39 @@ public static class EorzeaWeatherCalculator
             var s = dayStart + (long)Math.Round(startHour * EORZEA_HOUR_REAL_SECONDS);
             var e = dayStart + (long)Math.Round(endHour * EORZEA_HOUR_REAL_SECONDS);
             winStart = Math.Max(periodStart, s);
-            winEnd = Math.Min(periodEnd, e);
-            return winEnd > winStart;
+            winEnd   = Math.Min(periodEnd, e);
+            return winEnd > winStart && winEnd > minEndUnixSeconds;
         }
 
         // 跨午夜时段（如 22:00 - 04:00），拆分为当日 [0, endHour) 与 [startHour, 24)
         var earlyEnd = dayStart + (long)Math.Round(endHour * EORZEA_HOUR_REAL_SECONDS);
         if (earlyEnd > periodStart)
         {
-            winStart = periodStart;
-            winEnd = Math.Min(periodEnd, earlyEnd);
-            if (winEnd > winStart)
+            var candidateEnd = Math.Min(periodEnd, earlyEnd);
+            if (candidateEnd > periodStart && candidateEnd > minEndUnixSeconds)
+            {
+                winStart = periodStart;
+                winEnd   = candidateEnd;
                 return true;
+            }
         }
 
         var lateStart = dayStart + (long)Math.Round(startHour * EORZEA_HOUR_REAL_SECONDS);
         if (lateStart < periodEnd)
         {
-            winStart = Math.Max(periodStart, lateStart);
-            winEnd = periodEnd;
-            if (winEnd > winStart)
+            var candidateStart = Math.Max(periodStart, lateStart);
+            if (periodEnd > candidateStart && periodEnd > minEndUnixSeconds)
+            {
+                winStart = candidateStart;
+                winEnd   = periodEnd;
                 return true;
+            }
         }
 
         return false;
     }
 
-    private static bool Contains(uint[] array, uint value)
+    private static bool Contains(ReadOnlySpan<uint> array, uint value)
     {
         for (var i = 0; i < array.Length; i++)
         {
